@@ -1,0 +1,159 @@
+package com.bbatdaeri.backend.plan.service;
+
+import com.bbatdaeri.backend.error.ApiException;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.*;
+import com.bbatdaeri.backend.tour.TourRegionResolver;
+import org.springframework.stereotype.Component;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+import static com.bbatdaeri.backend.plan.service.RecommendationService.LOCAL_ZONE;
+
+@Component
+class ChatConditions {
+    private static final Pattern ISO_DATE = Pattern.compile("(?<![\\d-])(\\d{4}-\\d{2}-\\d{2})(?![\\d-])");
+    private static final Pattern AREA_CODE = Pattern.compile("(?i)\\b[A-Z]{2,12}_[A-Z0-9_]{2,19}\\b");
+    private static final Pattern TIME = Pattern.compile("(오전|오후)?\\s*(\\d{1,2}):([0-5]\\d)|"
+            + "(오전|오후)\\s*(\\d{1,2})\\s*시(?:\\s*([0-5]?\\d)\\s*분)?|(?<![\\d간])(\\d{1,2})\\s*시(?!간)");
+    private static final Pattern WINDOW = Pattern.compile("(\\d{1,3})\\s*(시간|분)\\s*(?:이내|만|정도|안에)");
+    private static final Pattern BUDGET = Pattern.compile("(\\d{1,8})\\s*(만)?\\s*원");
+    private final TourRegionResolver regions;
+
+    ChatConditions(TourRegionResolver regions) {
+        this.regions = regions;
+    }
+
+    Conditions apply(Conditions old, MessageInput input, Context context) {
+        String text = input.text().strip();
+        String lower = text.toLowerCase(Locale.ROOT);
+        List<String> categories = new ArrayList<>();
+        if (mentions(lower, "카페", "식당", "음식점", "식사", "맛집", "디저트", "cafe", "food")) {
+            categories.add("FOOD");
+        }
+        if (mentions(lower, "전시", "문화", "서점", "책방", "박물관", "미술관", "culture", "gallery")) {
+            categories.add("CULTURE");
+        }
+        if (mentions(lower, "산책", "공원", "야외", "outdoor", "park")) {
+            categories.add("OUTDOOR");
+        }
+        if (mentions(lower, "관광지", "명소", "문화재", "국가유산")) {
+            categories.add("ATTRACTION");
+        }
+        if (mentions(lower, "상관없", "아무거나")) {
+            categories.clear();
+        } else if (categories.isEmpty() && old.categories() != null) {
+            categories.addAll(old.categories());
+        }
+
+        Integer position = context == Context.AFTER_WORK ? targetStep(lower) : null;
+        Integer stops = old.maxStops();
+        if (mentions(lower, "한 곳", "한곳", "한 군데", "1곳", "1개 장소")) {
+            stops = 1;
+        } else if (mentions(lower, "두 곳", "두곳", "2곳", "2개 장소")) {
+            stops = 2;
+        }
+        Integer window = old.availableMinutes();
+        var duration = WINDOW.matcher(lower);
+        if (duration.find()) {
+            window = Integer.parseInt(duration.group(1)) * ("시간".equals(duration.group(2)) ? 60 : 1);
+        }
+        Integer budget = old.budgetLimitKrw();
+        var cost = BUDGET.matcher(lower);
+        if (cost.find()) {
+            long amount = Long.parseLong(cost.group(1)) * (cost.group(2) == null ? 1 : 10000);
+            if (amount > 100_000_000L) {
+                throw ApiException.invalid("예산 범위를 확인해 주세요.");
+            }
+            budget = (int) amount;
+        }
+        Transport transport = old.transport();
+        if (mentions(lower, "도보", "걸어서", "걸어", "walk")) {
+            transport = Transport.WALK;
+        } else if (mentions(lower, "지하철", "버스", "대중교통", "transit")) {
+            transport = Transport.TRANSIT;
+        } else if (mentions(lower, "자동차", "자가용", "차로", "car")) {
+            transport = Transport.CAR;
+        }
+        if (window != null && (window < 1 || window > 1440)) {
+            throw ApiException.invalid("가용 시간은 1~1440분이어야 합니다.");
+        }
+        return new Conditions(old.fatigueLevel(), area(lower, old.areaCode()), visitTime(lower, old.visitAt()),
+                transport, window, budget, List.copyOf(categories), position, stops);
+    }
+
+    boolean describesChange(String text) {
+        return mentions(text, "바꿔", "다른", "대신", "변경", "교체", "replace", "change");
+    }
+
+    private String area(String text, String previous) {
+        var code = AREA_CODE.matcher(text);
+        if (code.find()) {
+            return code.group().toUpperCase(Locale.ROOT);
+        }
+        return regions.resolve(text, previous);
+    }
+
+    private OffsetDateTime visitTime(String text, OffsetDateTime previous) {
+        LocalDateTime localPrevious = previous == null ? null : previous.atZoneSameInstant(LOCAL_ZONE).toLocalDateTime();
+        LocalDate today = LocalDate.now(LOCAL_ZONE);
+        var explicitDate = ISO_DATE.matcher(text);
+        LocalDate date = localPrevious == null ? null : localPrevious.toLocalDate();
+        try {
+            if (explicitDate.find()) {
+                date = LocalDate.parse(explicitDate.group(1));
+            } else if (mentions(text, "토요일", "saturday")) {
+                date = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
+            } else if (mentions(text, "일요일", "sunday")) {
+                date = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+            } else if (mentions(text, "내일", "tomorrow")) {
+                date = today.plusDays(1);
+            } else if (mentions(text, "오늘", "today")) {
+                date = today;
+            }
+            if (date == null) {
+                return null;
+            }
+            int hour = localPrevious == null ? 14 : localPrevious.getHour();
+            int minute = localPrevious == null ? 0 : localPrevious.getMinute();
+            var clock = TIME.matcher(text);
+            if (clock.find()) {
+                String meridiem = clock.group(1) == null ? clock.group(4) : clock.group(1);
+                String hours = clock.group(2) != null ? clock.group(2) : clock.group(5) != null ? clock.group(5) : clock.group(7);
+                String minutes = clock.group(3) == null ? clock.group(6) : clock.group(3);
+                hour = Integer.parseInt(hours);
+                minute = minutes == null ? 0 : Integer.parseInt(minutes);
+                if (meridiem != null) {
+                    if (hour < 1 || hour > 12) {
+                        throw ApiException.invalid("오전·오후 시각은 1~12시로 입력해 주세요.");
+                    }
+                    hour = hour % 12 + ("오후".equals(meridiem) ? 12 : 0);
+                }
+            }
+            return date.atTime(hour, minute).atZone(LOCAL_ZONE).toOffsetDateTime();
+        } catch (java.time.DateTimeException error) {
+            throw ApiException.invalid("방문 날짜 또는 시각을 확인해 주세요.");
+        }
+    }
+
+    private Integer targetStep(String text) {
+        if (mentions(text, "첫 번째", "첫번째", "1번째", "첫 장소", "first stop")) {
+            return 1;
+        }
+        if (mentions(text, "두 번째", "두번째", "2번째", "두 번째 장소", "second stop")) {
+            return 2;
+        }
+        return null;
+    }
+
+    private boolean mentions(String text, String... words) {
+        return java.util.Arrays.stream(words).anyMatch(text::contains);
+    }
+}
