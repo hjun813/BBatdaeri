@@ -2,6 +2,7 @@ package com.bbatdaeri.backend.plan.controller;
 
 import com.bbatdaeri.backend.auth.service.JwtService;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.*;
+import com.bbatdaeri.backend.plan.dto.HistoryDtos.SwapInput;
 import com.bbatdaeri.backend.plan.service.PlanService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -50,6 +51,16 @@ public class PlanController {
                              "visitAt":"2027-01-08T18:00:00+09:00","transport":"WALK","availableMinutes":90,
                              "preferredCategories":["FOOD"],"maxStops":1}
                             """),
+                    @ExampleObject(name = "저장 동선으로 식당 한 곳", value = """
+                            {"contextType":"AFTER_WORK","fatigueLevel":"HIGH","transport":"WALK",
+                             "preferredCategories":["RESTAURANT"],"maxStops":1,"availableMinutes":120}
+                            """),
+                    @ExampleObject(name = "영화 회차와 식사", value = """
+                            {"contextType":"AFTER_WORK","fatigueLevel":"MEDIUM",
+                             "origin":{"latitude":37.5441,"longitude":127.0553},
+                             "visitAt":"2027-01-08T18:00:00+09:00","transport":"WALK","availableMinutes":240,
+                             "preferredCategories":["RESTAURANT","MOVIE"],"maxStops":2}
+                            """),
                     @ExampleObject(name = "주말 채팅 시작", value = """
                             {"contextType":"WEEKEND"}
                             """)
@@ -61,17 +72,22 @@ public class PlanController {
     @PostMapping("/walking-preview")
     @Operation(summary = "TMAP 도보 시간으로 퇴근 코스 미리보기",
             description = "출발지에서 장소를 거쳐 집에 가는 구간과 직행 시간을 조회합니다. 이 요청은 일정을 저장하지 않습니다.")
-    public ResponseEntity<WalkingPreview> walkingPreview(
+    public ResponseEntity<WalkingPreview> walkingPreview(Principal user,
             @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(
                     schema = @Schema(implementation = RequestInput.class),
-                    examples = @ExampleObject(name = "출발지 → 음식점 → 집", value = """
+                    examples = {
+                    @ExampleObject(name = "저장 동선으로 식당 한 곳", value = """
+                            {"contextType":"AFTER_WORK","fatigueLevel":"HIGH","transport":"WALK",
+                             "preferredCategories":["RESTAURANT"],"maxStops":1,"availableMinutes":120}
+                            """),
+                    @ExampleObject(name = "출발지 → 음식점 → 집", value = """
                             {"contextType":"AFTER_WORK","fatigueLevel":"HIGH","transport":"WALK",
                              "origin":{"latitude":37.543000,"longitude":127.054800},
                              "returnTo":{"latitude":37.548500,"longitude":127.052400},
                              "preferredCategories":["FOOD"],"maxStops":1,"availableMinutes":120}
-                            """)))
+                            """)}))
             @RequestBody RequestInput input) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(plans.walkingPreview(input));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(plans.walkingPreview(user.getName(), input));
     }
 
     @GetMapping
@@ -102,6 +118,14 @@ public class PlanController {
         plans.deleteDraft(user.getName(), requestId);
     }
 
+    @PostMapping("/{requestId}/steps/{stepNo}/swap")
+    @Operation(summary = "한 방문 장소만 교체", description = "선택한 버전에서 지정한 순서의 장소를 같은 유형으로 교체합니다.")
+    public RequestResult swap(Principal user, @PathVariable String requestId, @PathVariable int stepNo,
+                              @Parameter(example = "swagger-step-swap-1") @RequestHeader("Idempotency-Key") String key,
+                              @RequestBody SwapInput input) {
+        return plans.swap(user.getName(), requestId, stepNo, key, input);
+    }
+
     @PostMapping("/{requestId}/messages")
     @Operation(summary = "AI 채팅으로 퇴근 코스 수정 또는 주말 코스 추천")
     public MessageResult message(
@@ -113,6 +137,9 @@ public class PlanController {
                             {"text":"산책 한 곳으로 바꿔줘","basePlanId":"기존 planId",
                              "origin":{"latitude":37.5441,"longitude":127.0553},
                              "returnTo":{"latitude":37.5500,"longitude":127.0600}}
+                            """),
+                    @ExampleObject(name = "식당만 교체하고 나머지 유지", value = """
+                            {"text":"식당만 바꿔줘","basePlanId":"기존 planId"}
                             """),
                     @ExampleObject(name = "주말 코스 추천", value = """
                             {"text":"2027-01-09 토요일 오후 2시에 성수에서 전시랑 카페 가고 싶어"}

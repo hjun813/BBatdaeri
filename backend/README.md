@@ -67,6 +67,17 @@ Swagger 예시는 성동구의 개발용 장소 데이터와 운영시간을 사
 
 추천 API를 실행한 뒤 Swagger에서 로그인하고 **코스 추천·채팅·확정 → POST /api/v1/plan-requests → 성동구 식사 한 곳** 예시를 선택합니다. `preferredCategories: ["FOOD"]`와 `maxStops: 1`은 퇴근 요청의 선택 필드이며, 근처에서 운영시간·시간 상한을 만족하는 음식점 한 곳을 추천합니다. 적재된 실제 후보가 있으면 예시 장소보다 우선하며, TourAPI 장소는 `tourapi-`로 시작하는 `placeId`를 갖습니다.
 
+## 저장한 출퇴근 동선으로 식당 추천
+
+전국 도시철도 역 초기 데이터는 Flyway로 적재합니다. 역 ID는 호선별 원본 역 번호를 기준으로 하며, 같은 번호를 쓰더라도 실제 호선이 다른 역 항목은 구분합니다. [공공데이터포털 전국도시철도역사정보표준데이터](https://www.data.go.kr/data/15013205/standard.do)
+
+1. Swagger에서 로그인하고 **Authorize**에 JWT를 입력합니다.
+2. `GET /api/v1/stops?query=성수`와 `?query=뚝섬`으로 역 ID를 확인합니다. `PUT /api/v1/users/me/commute`의 예시로 회사·집 근처 역과 이동수단을 저장합니다. `GET /api/v1/users/me/commute`에서 다시 조회합니다.
+3. `POST /api/v1/plan-requests`에서 **저장 동선으로 식당 한 곳** 예시를 실행합니다. 새 `Idempotency-Key`를 사용합니다. 좌표를 생략하면 저장한 회사·집 근처 역 좌표를 사용합니다. 명시한 좌표는 해당 요청에 우선합니다.
+4. 같은 예시를 `POST /api/v1/plan-requests/walking-preview`에서 실행하면 실제 TMAP 도보 구간을 조회합니다.
+
+`FOOD`는 음식점과 카페를 포함합니다. `RESTAURANT`와 `CAFE`는 TourAPI 상세 분류에서 확인된 곳에 적용합니다. 기존 TourAPI 장소 데이터는 마이그레이션 후 음식점 수집을 다시 실행해야 세부 분류가 채워집니다. 저장한 `avoidCategory`는 퇴근 추천과 도보 미리보기에 적용합니다.
+
 ## TMAP 도보 경로 미리보기
 
 보행자 경로안내 권한이 있는 TMAP 앱 키를 `backend/.env`에 `BBATDAERI_TMAP_APP_KEY=발급받은_앱키`로 설정하고 로컬 백엔드를 다시 시작합니다. [TMAP API 가이드](https://tmapapi.tmapmobility.com/main.html)
@@ -77,9 +88,61 @@ Swagger 예시는 성동구의 개발용 장소 데이터와 운영시간을 사
 
 미리보기는 추천 후보의 운영시간과 가용시간을 실제 도보 시간으로 다시 검사합니다. 입력 좌표와 공급처 응답을 DB에 저장하지 않으며, 기존 일정 저장 API는 자체 추정 시간을 저장합니다. 키 미설정이나 공급처 오류는 `503`, 조건을 충족하는 후보가 없으면 `NO_MATCH`입니다. [TMAP API 약관](https://tmapapi.tmapmobility.com/terms.html)
 
+## 일정 버전·채팅·월간 기록
+
+1. Swagger에서 로그인하고 **Authorize**에 JWT를 입력합니다. `POST /api/v1/plan-requests`로 음식점과 문화 장소가 있는 일정을 생성합니다.
+2. `POST /api/v1/plan-requests/{requestId}/messages`에서 **식당만 교체하고 나머지 유지** 예시를 선택합니다. `basePlanId`에 수정할 버전의 ID를 입력합니다. 방문 순번을 직접 지정하려면 `POST /api/v1/plan-requests/{requestId}/steps/{stepNo}/swap`을 사용합니다.
+3. `GET /api/v1/plan-requests/{requestId}/versions`에서 버전과 원본 ID를 확인하고, `/versions/{planId}`로 기존 장소와 수정된 장소를 비교합니다. `GET /api/v1/chats`에서 채팅 목록을, `GET /api/v1/plan-requests/{requestId}/messages`에서 대화 내용을 조회합니다.
+4. `PUT /api/v1/plan-requests/{requestId}/confirmation`에 수정 버전의 ID를 넣습니다. 이미 확정된 버전이 있으면 해당 ID를 `expectedPlanId`에 입력합니다. 같은 요청에서 `PUT /completion`으로 완료하고 `PUT /feedback`으로 후기를 저장합니다.
+5. `GET /api/v1/calendar?month=YYYY-MM`에서 완료된 일정과 후기를 확인합니다. 월과 방문일의 기준은 한국 시간으로 계산한 완료일입니다.
+
 ## 채팅 모델 연결
 
 모델 설정이 없는 로컬 실행에서는 한국어 예시 문장을 규칙으로 해석한 후 서버가 검증한 코스 중 우선순위가 높은 결과를 반환합니다. 실제 모델로 후보를 선택하려면 `BBATDAERI_CHAT_ENDPOINT`에 Chat Completions 호환 전체 URL을, `BBATDAERI_CHAT_MODEL`에 모델 ID를 지정하고, 인증이 필요하면 `BBATDAERI_CHAT_API_KEY`를 환경 변수로 설정합니다. 채팅 원문, 출발·귀가 좌표와 카카오 로컬 응답은 모델로 전송하지 않습니다.
+
+## 영화·공연 회차 검증
+
+### 키 없이 Swagger에서 확인
+
+아래 명령은 내일 기준의 **검증용 가상 회차** 세 건을 임시 JSON으로 만듭니다. 실제 시간표를 등록할 때는 극장이나 공연장 공식 안내에서 확인한 값으로 같은 형식의 파일을 작성합니다.
+
+```powershell
+$day = (Get-Date).AddDays(1).ToString('yyyy-MM-dd')
+$eventPath = Join-Path ([IO.Path]::GetTempPath()) 'bbatdaeri-event-sessions.json'
+$env:BBATDAERI_EVENT_FILE = $eventPath.Replace('\', '/')
+$venue = @{ id = 'swagger-seongsu'; name = '검증용 성수 관람장'; areaCode = 'SEOUL_SEONGDONG'; latitude = 37.5441; longitude = 127.0553 }
+$rows = @(
+  @{ eventId = "demo-movie-$day"; kind = 'MOVIE'; title = '검증용 영화'; venue = $venue; startsAt = "${day}T19:30:00+09:00"; endsAt = "${day}T20:30:00+09:00"; canceled = $false }
+  @{ eventId = "demo-show-$day"; kind = 'PERFORMANCE'; title = '검증용 공연'; venue = $venue; startsAt = "${day}T18:05:00+09:00"; endsAt = "${day}T19:05:00+09:00"; canceled = $false }
+  @{ eventId = "demo-canceled-$day"; kind = 'MOVIE'; title = '취소된 검증용 영화'; venue = $venue; startsAt = "${day}T20:00:00+09:00"; endsAt = "${day}T21:00:00+09:00"; canceled = $true }
+)
+[IO.File]::WriteAllText($eventPath, (ConvertTo-Json -InputObject $rows -Depth 5))
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=local,event-import' '-Dspring-boot.run.arguments=--spring.config.location=classpath:/ --spring.main.web-application-type=none'
+```
+
+1. 같은 수집 명령을 두 번 실행한 뒤 백엔드를 시작하거나 이미 실행 중인 서버를 재시작합니다.
+2. Swagger에서 로그인한 뒤 `GET /api/v1/event-sessions`에 `date`를 위에서 만든 날짜로, `areaCode`를 `SEOUL_SEONGDONG`으로 설정합니다. 검증용 영화와 공연은 각각 한 건씩 나오고 취소된 영화는 조회 결과에서 빠집니다.
+3. `POST /api/v1/plan-requests`에서 **영화 회차와 식사** 예시를 선택합니다. `visitAt`의 날짜를 같은 날짜로 바꿔 18시에 출발하는 코스를 생성합니다. `eventSession.startsAt`에 19시 30분이 고정되는지 확인합니다. 식당 후보는 기존 TourAPI 수집 데이터에서 가져옵니다.
+4. 같은 예시의 `MOVIE`를 `PERFORMANCE`로 바꾸고 새 `Idempotency-Key`로 요청합니다. 18시 5분 공연이 먼저 나오고 식사는 공연이 끝난 뒤에 배치됩니다. 영화 요청을 19시 31분 출발로 바꾸면 `NO_MATCH`입니다.
+5. 추천을 받은 뒤 파일에서 해당 회차의 `canceled`를 `true`로 바꿔 다시 수집합니다. 기존 버전 상세에는 `eventSession.status: CANCELED`가 표시되고, 그 버전을 확정하면 `409 EVENT_SESSION_UNAVAILABLE`이 반환됩니다. 회차 시간을 변경할 때는 기존 회차를 취소하고 새 시작 시각의 회차를 추가합니다.
+
+### 실제 공연 수집과 자동 갱신
+
+`backend/.env`에 `BBATDAERI_KOPIS_API_KEY`를 넣고 아래 명령을 실행합니다. 기본 수집 범위는 한국 시간 기준 오늘부터 14일이며 `BBATDAERI_KOPIS_DAYS`로 1~31일을 지정할 수 있습니다. 목록·상세·시설 데이터를 연결하며, 시작 시간이 명확한 요일별 시간표만 회차로 펼칩니다. 날짜 예외나 시간이 불명확한 항목은 공식 시간표를 확인해 검수 파일로 등록할 수 있습니다. [KOPIS Open API 개발가이드](https://kopis.or.kr/upload/openApi/%EA%B3%B5%EC%97%B0%EC%98%88%EC%88%A0%ED%86%B5%ED%95%A9%EC%A0%84%EC%82%B0%EB%A7%9DOpenAPI%EA%B0%9C%EB%B0%9C%EA%B0%80%EC%9D%B4%EB%93%9C.pdf)
+
+```powershell
+.\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=local,kopis-import' '-Dspring-boot.run.arguments=--spring.config.location=classpath:/ --spring.main.web-application-type=none'
+```
+
+API 서버를 켜 두면 `.env`에 설정한 Spring cron으로 아래 작업을 한국 시간에 실행합니다. 기본값 `-`는 자동 실행을 끕니다.
+
+| 환경 변수 | 설정 예시 | 실행 |
+| --- | --- | --- |
+| `BBATDAERI_TOUR_CRON` | `0 0 3 * * SUN` | 매주 일요일 03시 TourAPI 수집. 전국 수집은 `BBATDAERI_TOUR_REGION=ALL` |
+| `BBATDAERI_KOPIS_CRON` | `0 20 4 * * *` | 매일 04시 20분 KOPIS 수집 |
+| `BBATDAERI_EVENT_FILE_CRON` | `0 30 5 * * *` | 매일 05시 30분 `BBATDAERI_EVENT_FILE`의 검수 회차 수집 |
+
+같은 공급처·작품·장소·시작 시각은 기존 회차를 갱신합니다. KOPIS 호출이 실패하면 마지막 저장 데이터를 유지하며, 자동 수집 회차는 72시간 동안 갱신되지 않으면 추천에서 제외합니다. 실패 후에는 같은 명령으로 다시 실행할 수 있습니다. 영화의 실제 상영시간은 검수 파일로 공급합니다. [KOBIS 공개 API 목록](https://www.kobis.or.kr/kobisopenapi/homepg/apiservice/searchServiceInfo.do)
 
 ## 테스트
 

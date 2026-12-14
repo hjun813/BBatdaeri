@@ -3,6 +3,7 @@ package com.bbatdaeri.backend.auth.mapper;
 import com.bbatdaeri.backend.auth.model.Account;
 import com.bbatdaeri.backend.auth.model.LoginSession;
 import org.apache.ibatis.annotations.Insert;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -36,6 +37,14 @@ public interface AuthMapper {
             WHERE user_id = #{id}
             """)
     void deleteAccount(String id);
+
+    @Delete("""
+            DELETE m FROM plan_messages m
+            JOIN plan_requests r ON r.request_id = m.request_id
+            JOIN planner_sessions s ON s.session_id = r.session_id
+            WHERE s.user_id = #{userId}
+            """)
+    void deleteChatHistory(String userId);
 
     @Insert("""
             INSERT INTO planner_sessions (session_id, user_id, refresh_hash, expires_at)

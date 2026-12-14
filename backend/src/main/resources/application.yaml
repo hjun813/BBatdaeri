@@ -39,6 +39,15 @@ bbatdaeri:
     service-key: ${BBATDAERI_TOUR_API_KEY:}
     content-types: ${BBATDAERI_TOUR_CONTENT_TYPES:39,12,14}
     region: ${BBATDAERI_TOUR_REGION:ALL}
+    cron: ${BBATDAERI_TOUR_CRON:-}
+
+  events:
+    kopis-url: ${BBATDAERI_KOPIS_URL:https://kopis.or.kr/openApi/restful}
+    kopis-key: ${BBATDAERI_KOPIS_API_KEY:}
+    kopis-days: ${BBATDAERI_KOPIS_DAYS:14}
+    kopis-cron: ${BBATDAERI_KOPIS_CRON:-}
+    curated-file: ${BBATDAERI_EVENT_FILE:}
+    curated-cron: ${BBATDAERI_EVENT_FILE_CRON:-}
 
   tmap:
     walking-url: ${BBATDAERI_TMAP_WALKING_URL:https://apis.openapi.sk.com/tmap/routes/pedestrian}

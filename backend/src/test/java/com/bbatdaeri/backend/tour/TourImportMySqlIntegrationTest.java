@@ -92,6 +92,7 @@ class TourImportMySqlIntegrationTest {
         assertEquals("꿉당 성수점", result.at("/plan/steps/0/name").asText());
         assertTrue(result.at("/plan/steps/0/recommendationReason").asText().contains("운영시간 확인"));
         verifyWalkingPreview(headers);
+        verifySavedCommute(headers);
 
     }
 
@@ -124,6 +125,41 @@ class TourImportMySqlIntegrationTest {
         assertEquals(37.549, walkingRequests.get(1).path("endY").asDouble());
     }
 
+    private void verifySavedCommute(HttpHeaders headers) {
+        var stationSearch = http.exchange("/api/v1/stops?query=성수역", HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+        assertEquals("S1102-0211", stationSearch.getBody().at("/0/stationId").asText());
+
+        String endpoint = "/api/v1/users/me/commute";
+        assertEquals(HttpStatus.NOT_FOUND, http.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class).getStatusCode());
+        var saved = http.exchange(endpoint, HttpMethod.PUT, new HttpEntity<>("""
+                {"workStationId":"S1102-0211","homeStationId":"S1102-0210","transport":"WALK","avoidCategory":"CAFE"}
+                """, headers), JsonNode.class);
+        assertEquals(HttpStatus.OK, saved.getStatusCode());
+        assertEquals("S1102-0211", saved.getBody().at("/workStation/stationId").asText());
+        assertEquals("S1102-0210", saved.getBody().at("/homeStation/stationId").asText());
+        assertEquals(saved.getBody(), http.exchange(endpoint, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class).getBody());
+
+        String noCoordinates = """
+                {"contextType":"AFTER_WORK","fatigueLevel":"HIGH","preferredCategories":["RESTAURANT"],
+                 "visitAt":"2027-01-08T18:00:00+09:00","maxStops":1,"availableMinutes":120}
+                """;
+        headers.set("Idempotency-Key", "saved-commute");
+        var recommendation = http.exchange("/api/v1/plan-requests", HttpMethod.POST,
+                new HttpEntity<>(noCoordinates, headers), JsonNode.class);
+        assertEquals(HttpStatus.CREATED, recommendation.getStatusCode());
+        assertEquals("PLAN_READY", recommendation.getBody().path("outcome").asText());
+        assertEquals("CAFE", recommendation.getBody().at("/conditions/avoidCategory").asText());
+        assertEquals("tourapi-" + FOOD_ID, recommendation.getBody().at("/plan/steps/0/placeId").asText());
+        var preview = http.exchange("/api/v1/plan-requests/walking-preview", HttpMethod.POST,
+                new HttpEntity<>(noCoordinates, headers), JsonNode.class);
+        assertEquals(HttpStatus.OK, preview.getStatusCode());
+        assertEquals("PLAN_READY", preview.getBody().path("outcome").asText());
+        assertEquals("tourapi-" + FOOD_ID, preview.getBody().at("/steps/0/placeId").asText());
+        assertEquals(6, walkingRequests.size());
+        assertEquals(saved.getBody().at("/workStation/longitude").asDouble(), walkingRequests.get(3).path("startX").asDouble());
+        assertEquals(saved.getBody().at("/homeStation/latitude").asDouble(), walkingRequests.get(4).path("endY").asDouble());
+    }
+
     private int importedCount() {
         return db.queryForObject("""
                 SELECT COUNT(*) FROM places WHERE source_type = 'TOUR_API' AND area_code = 'SEOUL_SEONGDONG'
@@ -152,14 +188,14 @@ class TourImportMySqlIntegrationTest {
             String valid = """
                     {"contentid":"%s","contenttypeid":"39","title":"꿉당 성수점",
                      "addr1":"서울특별시 성동구 성수이로20길 10","mapx":"127.057642","mapy":"37.543228",
-                     "lDongRegnCd":"11","lDongSignguCd":"200","modifiedtime":"20261130103047"}
+                     "lDongRegnCd":"11","lDongSignguCd":"200","lclsSystm3":"FD010100","modifiedtime":"20261130103047"}
                     """.formatted(FOOD_ID);
             String outside = valid.replace(FOOD_ID, OUT_OF_AREA_ID).replace("성동구", "강남구")
                     .replace("\"200\"", "\"680\"");
             boolean first = "1".equals(query.get("pageNo"));
             // The live API reports a smaller numOfRows on its final page.
             String items = first ? "[" + valid + "," + outside + "]"
-                    : valid.replace(FOOD_ID, OTHER_ID).replace("꿉당 성수점", "테스트 음식점").replace("127.057642", "127.0648");
+                    : valid.replace(FOOD_ID, OTHER_ID).replace("꿉당 성수점", "테스트 음식점").replace("127.057642", "127.0648").replace("FD010100", "FD050100");
             byte[] body = """
                     {"response":{"header":{"resultCode":"0000"},
                      "body":{"items":{"item":%s},"numOfRows":%d,"pageNo":%d,"totalCount":3}}}

@@ -40,7 +40,7 @@ class ChatAdvisorTest {
             var first = new Plan("first", null, "첫 번째 코스", 35, null, null, null, null, List.of(step));
             var second = new Plan("second", null, "두 번째 코스", 40, null, null, null, null, List.of(step));
             var conditions = new Conditions(Fatigue.HIGH, "SEOUL_SEONGDONG", null, Transport.WALK,
-                    120, null, List.of("OUTDOOR"), null, 1);
+                    120, null, List.of("OUTDOOR"), null, 1, null);
 
             assertSame(second, advisor.choose(List.of(first, second), conditions));
             assertEquals("Bearer test-key", authorization.get());

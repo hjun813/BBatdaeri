@@ -13,9 +13,9 @@ public final class PlanRows {
                           Integer returnTravelMinutes, LocalDateTime estimatedHomeAt, Integer estimatedCostKrw) {}
     public record StepRow(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                           LocalDateTime arriveAt, LocalDateTime leaveAt, int travelMinutesFromPrevious,
-                          String recommendationReason) {}
+                          String recommendationReason, String eventSessionId) {}
     public record ConfirmationRow(String planId, LocalDateTime confirmedAt, LocalDateTime completedAt) {}
     public record FeedbackRow(int satisfaction, String comment, LocalDateTime submittedAt) {}
-    public record Candidate(String placeId, String name, String category, double latitude, double longitude, int stayMinutes, String sourceType) {}
+    public record Candidate(String placeId, String name, String category, double latitude, double longitude, int stayMinutes, String sourceType, String foodType) {}
     public record IdempotencyRow(String fingerprint, String responseJson) {}
 }

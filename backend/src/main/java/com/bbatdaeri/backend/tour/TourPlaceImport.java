@@ -90,10 +90,26 @@ class TourPlaceImport {
             BigDecimal latitude = coordinate(item, "mapy", "32", "39");
             BigDecimal longitude = coordinate(item, "mapx", "124", "132");
             return new TourPlace("tourapi-" + id, id, name, type.category(), area, latitude, longitude,
-                    type.typicalStayMinutes(), modifiedAt(item.path("modifiedtime").asText()));
+                    type.typicalStayMinutes(), modifiedAt(item.path("modifiedtime").asText()),
+                    type == PlaceType.RESTAURANT ? foodType(item) : null);
         } catch (IllegalArgumentException error) {
             return null;
         }
+    }
+
+    private String foodType(JsonNode item) {
+        String code = item.path("lclsSystm3").asText();
+        if (code.startsWith("FD05") || "FD030100".equals(code)) {
+            return "CAFE";
+        }
+        if (code.startsWith("FD01") || code.startsWith("FD02") || "FD030200".equals(code) || "FD030400".equals(code)) {
+            return "RESTAURANT";
+        }
+        String legacy = item.path("cat3").asText();
+        if ("A05020900".equals(legacy)) {
+            return "CAFE";
+        }
+        return legacy.matches("A05020[1-7]00") ? "RESTAURANT" : null;
     }
 
     private void importRegionNames(String scopeProvince) {

@@ -87,16 +87,17 @@ public interface PlanMapper {
 
     @Insert("""
             INSERT INTO plan_steps (plan_id, step_no, place_id, arrive_at, leave_at,
-                                    travel_min_from_prev, recommendation_reason)
+                                    travel_min_from_prev, recommendation_reason, event_session_id, event_title)
             VALUES (#{planId}, #{step.stepNo}, #{step.placeId}, #{arriveAt}, #{leaveAt},
-                    #{step.travelMinutesFromPrevious}, #{step.recommendationReason})
+                    #{step.travelMinutesFromPrevious}, #{step.recommendationReason}, #{sessionId}, #{eventTitle})
             """)
     void insertStep(@Param("planId") String planId, @Param("step") Step step,
-                    @Param("arriveAt") LocalDateTime arriveAt, @Param("leaveAt") LocalDateTime leaveAt);
+                    @Param("arriveAt") LocalDateTime arriveAt, @Param("leaveAt") LocalDateTime leaveAt,
+                    @Param("sessionId") String sessionId, @Param("eventTitle") String eventTitle);
 
     @Select("""
-            SELECT s.step_no, s.place_id, p.name, p.category, p.latitude, p.longitude,
-                   s.arrive_at, s.leave_at, s.travel_min_from_prev, s.recommendation_reason
+            SELECT s.step_no, s.place_id, COALESCE(s.event_title, p.name) AS name, p.category, p.latitude, p.longitude,
+                   s.arrive_at, s.leave_at, s.travel_min_from_prev, s.recommendation_reason, s.event_session_id
             FROM plan_steps s JOIN places p ON p.place_id = s.place_id WHERE s.plan_id = #{planId} ORDER BY s.step_no
             """)
     List<StepRow> steps(String planId);
@@ -130,12 +131,17 @@ public interface PlanMapper {
 
     @Select("""
             <script>
-            SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type FROM places
-            WHERE is_active = TRUE AND source_type NOT LIKE 'KAKAO%'
+            SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type FROM places
+            WHERE is_active = TRUE AND source_type NOT LIKE 'KAKAO%' AND LEFT(source_type, 6) &lt;&gt; 'EVENT_'
             <if test="area != null">AND area_code = #{area}</if>
             <if test="lat != null">AND latitude BETWEEN #{lat} - 0.15 AND #{lat} + 0.15</if>
             <if test="categories != null and !categories.isEmpty()">
-                AND category IN <foreach collection="categories" item="category" open="(" separator="," close=")">#{category}</foreach>
+                AND <foreach collection="categories" item="category" open="(" separator=" OR " close=")">
+                    (category = #{category} OR food_type = #{category})
+                </foreach>
+            </if>
+            <if test="avoid != null">
+                AND category &lt;&gt; #{avoid} AND (food_type IS NULL OR food_type &lt;&gt; #{avoid})
             </if>
             <if test="lat != null">
                 ORDER BY POW(latitude - #{lat}, 2)
@@ -147,9 +153,9 @@ public interface PlanMapper {
             </script>
             """)
     List<Candidate> candidates(@Param("area") String area, @Param("lat") Double latitude, @Param("lon") Double longitude,
-                               @Param("categories") List<String> categories);
+                               @Param("categories") List<String> categories, @Param("avoid") Category avoid);
 
-    @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
+    @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
     Candidate candidate(String id);
 
     @Select("""

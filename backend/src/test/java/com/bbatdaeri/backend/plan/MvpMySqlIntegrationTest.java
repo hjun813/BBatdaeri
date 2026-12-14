@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -34,6 +35,7 @@ class MvpMySqlIntegrationTest {
             """;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate database;
 
     @Test
     void jwtOwnershipAndFullAfterWorkLifecycle() throws Exception {
@@ -125,6 +127,98 @@ class MvpMySqlIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['201']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/plan-requests/{requestId}/messages'].post.security[0].bearerAuth").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/plan-requests/{requestId}/feedback'].patch").exists());
+    }
+
+    @Test
+    void changesOnlyTheRestaurantAndKeepsChatAndCompletedCalendarHistory() throws Exception {
+        String prefix = "history-" + UUID.randomUUID();
+        database.update("""
+                INSERT INTO places (place_id, source_type, external_id, name, category, latitude, longitude, expected_stay_min, food_type)
+                VALUES (?, 'TEST', ?, '첫 식당', 'FOOD', 35.15990, 129.16080, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '다른 식당', 'FOOD', 35.16100, 129.16080, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '전시 장소', 'CULTURE', 35.16050, 129.16200, 60, NULL)
+                """, prefix + "-a", prefix + "-a", prefix + "-b", prefix + "-b", prefix + "-c", prefix + "-c");
+
+        Session owner = signupAndLogin();
+        Session other = signupAndLogin();
+        String route = """
+                "origin":{"latitude":35.1599,"longitude":129.1604},
+                "returnTo":{"latitude":35.1622,"longitude":129.1631}
+                """;
+        JsonNode initial = read(send(post(PLANS), owner, """
+                {"contextType":"AFTER_WORK","fatigueLevel":"MEDIUM","availableMinutes":180,
+                 "preferredCategories":["RESTAURANT","CULTURE"],"maxStops":2,"visitAt":"2027-01-08T17:30:00+09:00",%s}
+                """.formatted(route), "two-stops", 201));
+        assertEquals("PLAN_READY", initial.path("outcome").asText());
+        String requestId = initial.path("requestId").asText();
+        String path = PLANS + "/" + requestId;
+        String originalId = initial.at("/plan/planId").asText();
+        JsonNode original = initial.at("/plan/steps");
+        assertEquals(2, original.size());
+        int meal = original.get(0).path("category").asText().equals("FOOD") ? 0 : 1;
+        int fixed = 1 - meal;
+        assertEquals("FOOD", original.get(meal).path("category").asText());
+        assertEquals("CULTURE", original.get(fixed).path("category").asText());
+
+        send(put(path + "/confirmation"), owner, "{\"planId\":\"" + originalId + "\"}", null, 200);
+        String message = """
+                {"text":"식당만 바꿔줘","basePlanId":"%s",%s}
+                """.formatted(originalId, route);
+        JsonNode reply = read(send(post(path + "/messages"), owner, message, "replace-restaurant", 200));
+        assertEquals("PLAN_READY", reply.path("outcome").asText());
+        assertEquals(reply, read(send(post(path + "/messages"), owner, message, "replace-restaurant", 200)));
+        assertEquals(originalId, reply.at("/plan/parentPlanId").asText());
+        String revisedId = reply.at("/plan/planId").asText();
+        assertOnlySwapped(original, reply.at("/plan/steps"), meal, fixed);
+
+        JsonNode direct = read(send(post(path + "/steps/" + (meal + 1) + "/swap"), owner,
+                """
+                {"basePlanId":"%s",%s}
+                """.formatted(originalId, route), "direct-swap", 200));
+        assertEquals("PLAN_READY", direct.path("outcome").asText());
+        assertOnlySwapped(original, direct.at("/plan/steps"), meal, fixed);
+
+        mvc.perform(get(path + "/versions/" + originalId).header("Authorization", bearer(other))).andExpect(status().isNotFound());
+        mvc.perform(get(path + "/messages").header("Authorization", bearer(other))).andExpect(status().isNotFound());
+        assertEquals(original, read(mvc.perform(get(path + "/versions/" + originalId).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andReturn()).path("steps"));
+        var page = read(mvc.perform(get(path + "/versions").param("limit", "1").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andReturn());
+        assertEquals(direct.at("/plan/planId").asText(), page.path("nextCursor").asText());
+        mvc.perform(get(path + "/versions").param("cursor", page.path("nextCursor").asText()).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2));
+        var messages = read(mvc.perform(get(path + "/messages").param("limit", "1").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andReturn());
+        assertEquals("USER", messages.at("/items/0/role").asText());
+        mvc.perform(get(path + "/messages").param("cursor", messages.path("nextCursor").asText()).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].role").value("ASSISTANT"))
+                .andExpect(jsonPath("$.items[0].planId").value(revisedId));
+        mvc.perform(get("/api/v1/chats").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].requestId").value(requestId));
+
+        mvc.perform(get(path).header("Authorization", bearer(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmation.planId").value(originalId));
+        send(put(path + "/confirmation"), owner,
+                "{\"planId\":\"" + revisedId + "\",\"expectedPlanId\":\"" + originalId + "\"}", null, 200);
+        JsonNode complete = read(send(put(path + "/completion"), owner, "{\"planId\":\"" + revisedId + "\"}", null, 200));
+        assertEquals("COMPLETED", complete.path("state").asText());
+        String month = complete.at("/confirmation/completedAt").asText().substring(0, 7);
+        mvc.perform(get("/api/v1/calendar").param("month", month).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].feedback").isEmpty());
+        send(put(path + "/feedback"), owner, "{\"satisfaction\":5,\"comment\":\"좋아요\"}", null, 200);
+        mvc.perform(get("/api/v1/calendar").param("month", month).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].planId").value(revisedId))
+                .andExpect(jsonPath("$.items[0].feedback.satisfaction").value(5));
+        mvc.perform(get("/api/v1/calendar").param("month", month).header("Authorization", bearer(other)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    private void assertOnlySwapped(JsonNode original, JsonNode revised, int meal, int fixed) {
+        assertEquals(2, revised.size());
+        assertNotEquals(original.get(meal).path("placeId").asText(), revised.get(meal).path("placeId").asText());
+        assertEquals(original.get(fixed).path("placeId").asText(), revised.get(fixed).path("placeId").asText());
+        assertEquals(original.get(fixed).path("stepNo").asInt(), revised.get(fixed).path("stepNo").asInt());
     }
 
     private Session signupAndLogin() throws Exception {

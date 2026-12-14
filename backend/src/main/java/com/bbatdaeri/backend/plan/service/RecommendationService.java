@@ -1,5 +1,10 @@
 package com.bbatdaeri.backend.plan.service;
 
+import com.bbatdaeri.backend.event.EventData;
+import com.bbatdaeri.backend.event.EventData.Kind;
+import com.bbatdaeri.backend.event.EventData.Session;
+import com.bbatdaeri.backend.event.EventData.Status;
+import com.bbatdaeri.backend.event.EventMapper;
 import com.bbatdaeri.backend.place.mapper.PlaceMapper;
 import com.bbatdaeri.backend.place.model.PlaceHours;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.*;
@@ -17,6 +22,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -26,30 +32,46 @@ public class RecommendationService {
     private final PlanMapper plans;
     private final PlaceMapper places;
     private final TmapWalkingClient tmap;
+    private final EventMapper events;
 
-    public RecommendationService(PlanMapper plans, PlaceMapper places, TmapWalkingClient tmap) {
+    public RecommendationService(PlanMapper plans, PlaceMapper places, TmapWalkingClient tmap, EventMapper events) {
         this.plans = plans;
         this.places = places;
         this.tmap = tmap;
+        this.events = events;
     }
 
     List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base) {
         List<Candidate> candidates = plans.candidates(conditions.areaCode(),
-                origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(), conditions.categories());
+                origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(), conditions.categories(), conditions.avoidCategory());
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
-        List<Candidate> nearby = candidates.stream()
-                .filter(place -> origin == null || distance(origin, coordinate(place)) <= radius).toList();
+        List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
+        if (conditions.categories() != null) {
+            double latitudeRadius = radius / 111.0;
+            double longitudeRadius = origin == null ? 0 : latitudeRadius / Math.max(0.01, Math.cos(Math.toRadians(origin.latitude())));
+            var until = conditions.visitAt().plusMinutes(conditions.availableMinutes());
+            for (Kind kind : Kind.values()) {
+                if (conditions.categories().contains(kind.name())) {
+                    events.available(EventData.utc(conditions.visitAt()), EventData.utc(until), conditions.areaCode(), kind,
+                                    origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
+                                    latitudeRadius, longitudeRadius, 24)
+                            .stream().map(Visit::screening).forEach(available::add);
+                }
+            }
+        }
+        List<Visit> nearby = available.stream()
+                .filter(visit -> origin == null || distance(origin, coordinate(visit.place())) <= radius).toList();
         Map<String, List<PlaceHours>> hours = new HashMap<>();
         List<Plan> options = new ArrayList<>();
         if (base != null && conditions.replaceStep() != null) {
             targetedRevisions(conditions, origin, returnTo, base, nearby, hours, options);
         } else {
             int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
-            for (Candidate first : nearby) {
+            for (Visit first : nearby) {
                 add(options, List.of(first), conditions, origin, returnTo, base, hours);
                 if (stops == 2) {
-                    for (Candidate second : nearby) {
-                        if (!first.placeId().equals(second.placeId())) {
+                    for (Visit second : nearby) {
+                        if (!first.key().equals(second.key())) {
                             add(options, List.of(first, second), conditions, origin, returnTo, base, hours);
                         }
                     }
@@ -60,7 +82,7 @@ public class RecommendationService {
         Comparator<Plan> byStops = Comparator.comparingInt(plan -> -plan.steps().size());
         Comparator<Plan> priority = conditions.fatigueLevel() == Fatigue.HIGH ? byTravel.thenComparing(byStops)
                 : byStops.thenComparing(byTravel);
-        var demoIds = nearby.stream().filter(place -> "DEMO".equals(place.sourceType()))
+        var demoIds = nearby.stream().map(Visit::place).filter(place -> "DEMO".equals(place.sourceType()))
                 .map(Candidate::placeId).collect(Collectors.toSet());
         Comparator<Plan> byDemoCount = Comparator.comparingLong(plan -> plan.steps().stream()
                 .filter(step -> demoIds.contains(step.placeId())).count());
@@ -93,17 +115,28 @@ public class RecommendationService {
             Coordinate next = new Coordinate(step.latitude(), step.longitude());
             var leg = cachedLeg(previous, next, cache);
             OffsetDateTime arrival = clock.plusSeconds(leg.seconds());
-            OffsetDateTime leaving = arrival.plusSeconds(ChronoUnit.SECONDS.between(step.arriveAt(), step.leaveAt()));
-            Availability hours = availability(places.findHours(step.placeId()), arrival, leaving);
-            if (hours == Availability.CLOSED) {
-                return null;
-            }
-            String reason = "TMAP 도보 시간과 예상 체류시간을 반영했습니다.";
-            if (hours == Availability.UNKNOWN) {
-                reason += " 방문 전 운영시간 확인이 필요합니다.";
+            OffsetDateTime leaving;
+            String reason;
+            if (step.eventSession() == null) {
+                leaving = arrival.plusSeconds(ChronoUnit.SECONDS.between(step.arriveAt(), step.leaveAt()));
+                Availability hours = availability(places.findHours(step.placeId()), arrival, leaving);
+                if (hours == Availability.CLOSED) {
+                    return null;
+                }
+                reason = "TMAP 도보 시간과 예상 체류시간을 반영했습니다.";
+                if (hours == Availability.UNKNOWN) {
+                    reason += " 방문 전 운영시간 확인이 필요합니다.";
+                }
+            } else {
+                if (arrival.isAfter(step.eventSession().startsAt())) {
+                    return null;
+                }
+                arrival = step.eventSession().startsAt();
+                leaving = step.eventSession().endsAt();
+                reason = "TMAP 도보 시간으로 회차 시작 전 도착을 확인했습니다.";
             }
             steps.add(new Step(step.stepNo(), step.placeId(), step.name(), step.category(), step.latitude(), step.longitude(),
-                    arrival, leaving, Math.ceilDiv(leg.seconds(), 60), reason));
+                    arrival, leaving, Math.ceilDiv(leg.seconds(), 60), reason, step.eventSession()));
             legs.add(new WalkingLeg(previousName, step.name(), leg.seconds(), leg.meters()));
             previous = next;
             previousName = step.name();
@@ -129,35 +162,53 @@ public class RecommendationService {
     private record Segment(Coordinate from, Coordinate to) {}
 
     private void targetedRevisions(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
-                                   List<Candidate> nearby, Map<String, List<PlaceHours>> hours, List<Plan> options) {
+                                   List<Visit> nearby, Map<String, List<PlaceHours>> hours, List<Plan> options) {
         int position = conditions.replaceStep() - 1;
         if (position < 0 || position >= base.steps().size()) {
             return;
         }
-        List<Candidate> fixed = base.steps().stream().map(step -> plans.candidate(step.placeId())).toList();
-        for (Candidate alternative : nearby) {
-            if (base.steps().stream().anyMatch(step -> step.placeId().equals(alternative.placeId()))) {
+        List<Visit> fixed = base.steps().stream().map(this::existingVisit).toList();
+        for (Visit alternative : nearby) {
+            if (base.steps().stream().anyMatch(step -> key(step).equals(alternative.key()))) {
                 continue;
             }
-            List<Candidate> revised = new ArrayList<>(fixed);
+            List<Visit> revised = new ArrayList<>(fixed);
             revised.set(position, alternative);
-            if (revised.stream().noneMatch(java.util.Objects::isNull)) {
+            if (revised.stream().noneMatch(Objects::isNull)) {
                 add(options, revised, conditions, origin, returnTo, base, hours);
             }
         }
     }
 
-    private void add(List<Plan> options, List<Candidate> route, Conditions conditions, Coordinate origin,
+    private Visit existingVisit(Step step) {
+        if (step.eventSession() != null) {
+            var session = events.find(step.eventSession().sessionId());
+            return session == null || session.status() != Status.ACTIVE
+                    || !EventData.utc(step.leaveAt()).equals(session.endsAt()) ? null : Visit.screening(session);
+        }
+        var candidate = plans.candidate(step.placeId());
+        return candidate == null ? null : Visit.regular(candidate);
+    }
+
+    private String key(Step step) {
+        return step.eventSession() == null ? step.placeId() : step.eventSession().sessionId();
+    }
+
+    private void add(List<Plan> options, List<Visit> route, Conditions conditions, Coordinate origin,
                      Coordinate returnTo, Plan base, Map<String, List<PlaceHours>> hours) {
         if (conditions.replaceStep() == null && conditions.categories() != null
-                && !route.stream().map(Candidate::category).toList().containsAll(conditions.categories())) {
+                && !conditions.categories().stream().allMatch(category -> route.stream().anyMatch(place -> matches(place, category)))) {
+            return;
+        }
+        if (conditions.avoidCategory() != null
+                && route.stream().anyMatch(place -> matches(place, conditions.avoidCategory().name()))) {
             return;
         }
         if (conditions.maxStops() != null && route.size() > conditions.maxStops()) {
             return;
         }
-        if (base != null && base.steps().stream().map(Step::placeId).toList()
-                .equals(route.stream().map(Candidate::placeId).toList())
+        if (base != null && base.steps().stream().map(this::key).toList()
+                .equals(route.stream().map(Visit::key).toList())
                 && conditions.replaceStep() != null) {
             return;
         }
@@ -165,27 +216,41 @@ public class RecommendationService {
         OffsetDateTime clock = start;
         Coordinate previous = origin;
         List<Step> steps = new ArrayList<>();
-        for (Candidate place : route) {
+        for (Visit visit : route) {
+            Candidate place = visit.place();
             Coordinate point = coordinate(place);
             int travel = estimate(previous, point, conditions.transport());
             clock = clock.plusMinutes(travel);
-            OffsetDateTime leaving = clock.plusMinutes(place.stayMinutes());
-            Availability availability = availability(hours.computeIfAbsent(place.placeId(), places::findHours), clock, leaving);
-            if (availability == Availability.CLOSED) {
-                return;
-            }
-            String reason = steps.isEmpty() ? "이동 부담과 체류시간을 반영한 추천입니다." : "앞 장소에서 이어서 방문할 수 있습니다.";
-            if (availability == Availability.UNKNOWN) {
-                reason += " 방문 전 운영시간 확인이 필요합니다.";
+            OffsetDateTime leaving;
+            String reason;
+            Session session = visit.session();
+            if (session == null) {
+                leaving = clock.plusMinutes(place.stayMinutes());
+                Availability availability = availability(hours.computeIfAbsent(place.placeId(), places::findHours), clock, leaving);
+                if (availability == Availability.CLOSED) {
+                    return;
+                }
+                reason = steps.isEmpty() ? "이동 부담과 체류시간을 반영한 추천입니다." : "앞 장소에서 이어서 방문할 수 있습니다.";
+                if (availability == Availability.UNKNOWN) {
+                    reason += " 방문 전 운영시간 확인이 필요합니다.";
+                }
+            } else {
+                var startsAt = EventData.local(session.startsAt());
+                if (clock.isAfter(startsAt)) {
+                    return;
+                }
+                clock = startsAt;
+                leaving = EventData.local(session.endsAt());
+                reason = "회차 시작과 종료 시각을 반영했습니다. 입장 안내는 공식 시간표를 확인해 주세요.";
             }
             steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), place.category(), place.latitude(),
-                    place.longitude(), clock, leaving, travel, reason));
+                    place.longitude(), clock, leaving, travel, reason, session == null ? null : session.info()));
             previous = point;
             clock = leaving;
         }
         Integer homeTravel = returnTo == null ? null : estimate(previous, returnTo, conditions.transport());
         OffsetDateTime homeAt = homeTravel == null ? null : clock.plusMinutes(homeTravel);
-        int total = Math.toIntExact(ChronoUnit.MINUTES.between(start, homeAt == null ? clock : homeAt));
+        int total = Math.toIntExact(Math.ceilDiv(ChronoUnit.SECONDS.between(start, homeAt == null ? clock : homeAt), 60));
         if (total > conditions.availableMinutes()) {
             return;
         }
@@ -198,6 +263,25 @@ public class RecommendationService {
         }
         options.add(new Plan(UUID.randomUUID().toString(), base == null ? null : base.planId(), summary,
                 total, extra, homeTravel, homeAt, null, List.copyOf(steps)));
+    }
+
+    private boolean matches(Visit visit, String category) {
+        return category.equals(visit.place().category()) || category.equals(visit.place().foodType());
+    }
+
+    private record Visit(Candidate place, Session session) {
+        static Visit regular(Candidate place) {
+            return new Visit(place, null);
+        }
+
+        static Visit screening(Session session) {
+            return new Visit(new Candidate(session.placeId(), session.title(), session.kind().name(),
+                    session.latitude(), session.longitude(), 0, "EVENT", null), session);
+        }
+
+        String key() {
+            return session == null ? place.placeId() : session.sessionId();
+        }
     }
 
     private int preferredStops(Fatigue fatigue) {

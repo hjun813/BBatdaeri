@@ -44,6 +44,12 @@ class ChatConditions {
         if (mentions(lower, "산책", "공원", "야외", "outdoor", "park")) {
             categories.add("OUTDOOR");
         }
+        if (mentions(lower, "영화", "상영", "movie")) {
+            categories.add("MOVIE");
+        }
+        if (mentions(lower, "공연", "콘서트", "뮤지컬", "연극", "performance")) {
+            categories.add("PERFORMANCE");
+        }
         if (mentions(lower, "관광지", "명소", "문화재", "국가유산")) {
             categories.add("ATTRACTION");
         }
@@ -86,7 +92,21 @@ class ChatConditions {
             throw ApiException.invalid("가용 시간은 1~1440분이어야 합니다.");
         }
         return new Conditions(old.fatigueLevel(), area(lower, old.areaCode()), visitTime(lower, old.visitAt()),
-                transport, window, budget, List.copyOf(categories), position, stops);
+                transport, window, budget, List.copyOf(categories), position, stops, old.avoidCategory());
+    }
+
+    Category namedReplacement(String text) {
+        if (!describesChange(text)) {
+            return null;
+        }
+        String compact = text.replaceAll("\\s+", "");
+        if (mentions(compact, "식당만", "음식점만", "밥집만", "식사장소만", "식당한곳만", "음식점한곳만")) {
+            return Category.RESTAURANT;
+        }
+        if (mentions(compact, "카페만", "커피숍만")) {
+            return Category.CAFE;
+        }
+        return null;
     }
 
     boolean describesChange(String text) {

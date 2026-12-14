@@ -5,6 +5,7 @@ import com.bbatdaeri.backend.auth.mapper.AuthMapper;
 import com.bbatdaeri.backend.auth.model.Account;
 import com.bbatdaeri.backend.auth.model.LoginSession;
 import com.bbatdaeri.backend.error.ApiException;
+import com.bbatdaeri.backend.commute.CommuteMapper;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -32,10 +33,12 @@ public class AuthService {
     private final SecureRandom random = new SecureRandom();
     private final AuthMapper mapper;
     private final JwtService jwt;
+    private final CommuteMapper commutes;
 
-    public AuthService(AuthMapper mapper, JwtService jwt) {
+    public AuthService(AuthMapper mapper, JwtService jwt, CommuteMapper commutes) {
         this.mapper = mapper;
         this.jwt = jwt;
+        this.commutes = commutes;
     }
 
     @Transactional
@@ -120,6 +123,8 @@ public class AuthService {
         if (mapper.lockAccount(userId) == null) {
             throw ApiException.unauthorized("로그인이 필요합니다.");
         }
+        commutes.delete(userId);
+        mapper.deleteChatHistory(userId);
         mapper.deleteAccount(userId);
         mapper.revokeAll(userId);
     }

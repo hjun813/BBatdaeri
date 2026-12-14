@@ -1,5 +1,6 @@
 package com.bbatdaeri.backend.plan.dto;
 
+import com.bbatdaeri.backend.event.EventData.SessionInfo;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -13,7 +14,7 @@ public final class PlanDtos {
     public enum Fatigue { LOW, MEDIUM, HIGH }
     public enum Transport { WALK, TRANSIT, CAR }
     public enum State { DRAFT, CONFIRMED, COMPLETED }
-    public enum Category { FOOD, CULTURE, OUTDOOR, ATTRACTION }
+    public enum Category { FOOD, RESTAURANT, CAFE, CULTURE, OUTDOOR, ATTRACTION, MOVIE, PERFORMANCE }
     public enum Outcome { PLAN_READY, NO_MATCH, AWAITING_MESSAGE, NEEDS_INPUT }
 
     public record Coordinate(@Schema(example = "37.5441") Double latitude,
@@ -29,7 +30,7 @@ public final class PlanDtos {
 
     public record Conditions(Fatigue fatigueLevel, String areaCode, OffsetDateTime visitAt,
                              Transport transport, Integer availableMinutes, Integer budgetLimitKrw,
-                             List<String> categories, Integer replaceStep, Integer maxStops) {}
+                             List<String> categories, Integer replaceStep, Integer maxStops, Category avoidCategory) {}
 
     public record MessageInput(@Schema(example = "토요일 오후 2시에 성수에서 전시랑 카페 가고 싶어") String text,
                                String basePlanId, Coordinate origin, Coordinate returnTo) {}
@@ -40,7 +41,15 @@ public final class PlanDtos {
 
     public record Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                        OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
-                       String recommendationReason) {}
+                       String recommendationReason,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) SessionInfo eventSession) {
+        public Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
+                    OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
+                    String recommendationReason) {
+            this(stepNo, placeId, name, category, latitude, longitude, arriveAt, leaveAt, travelMinutesFromPrevious,
+                    recommendationReason, null);
+        }
+    }
     public record Plan(String planId, String parentPlanId, String summary, int totalMinutes, Integer extraTravelMinutes,
                        Integer returnTravelMinutes, OffsetDateTime estimatedHomeAt, Integer estimatedCostKrw, List<Step> steps) {}
     public record WalkingLeg(String from, String to, int walkSeconds, int distanceMeters) {}

@@ -3,7 +3,14 @@ package com.bbatdaeri.backend.plan.service;
 import com.bbatdaeri.backend.auth.mapper.AuthMapper;
 import com.bbatdaeri.backend.auth.service.JwtService;
 import com.bbatdaeri.backend.error.ApiException;
+import com.bbatdaeri.backend.event.EventData.SessionInfo;
+import com.bbatdaeri.backend.event.EventData.Status;
+import com.bbatdaeri.backend.event.EventMapper;
+import com.bbatdaeri.backend.commute.CommuteDtos.Station;
+import com.bbatdaeri.backend.commute.CommuteService;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.*;
+import com.bbatdaeri.backend.plan.dto.HistoryDtos.SwapInput;
+import com.bbatdaeri.backend.plan.mapper.PlanHistoryMapper;
 import com.bbatdaeri.backend.plan.mapper.PlanMapper;
 import com.bbatdaeri.backend.plan.model.PlanRows.*;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -34,9 +41,13 @@ public class PlanService {
     private final ChatAdvisor advisor;
     private final JwtService jwt;
     private final ObjectMapper json;
+    private final CommuteService commutes;
+    private final PlanHistoryMapper history;
+    private final EventMapper events;
 
     public PlanService(PlanMapper mapper, AuthMapper accounts, RecommendationService recommendations,
-                       ChatConditions chat, ChatAdvisor advisor, JwtService jwt, ObjectMapper json) {
+                       ChatConditions chat, ChatAdvisor advisor, JwtService jwt, ObjectMapper json,
+                       CommuteService commutes, PlanHistoryMapper history, EventMapper events) {
         this.mapper = mapper;
         this.accounts = accounts;
         this.recommendations = recommendations;
@@ -44,6 +55,9 @@ public class PlanService {
         this.advisor = advisor;
         this.jwt = jwt;
         this.json = json;
+        this.commutes = commutes;
+        this.history = history;
+        this.events = events;
     }
 
     @Transactional
@@ -53,10 +67,11 @@ public class PlanService {
                 throw ApiException.invalid("contextType을 선택해 주세요.");
             }
             boolean weekend = input.contextType() == Context.WEEKEND;
+            RouteInput route = weekend ? null : route(session.userId(), input.origin(), input.returnTo(), false);
             Conditions conditions = weekend
-                    ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null)
-                    : afterWork(input, null);
-            Plan plan = weekend ? null : first(recommendations.recommend(conditions, input.origin(), input.returnTo(), null));
+                    ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null)
+                    : afterWork(input, null, route);
+            Plan plan = weekend ? null : first(recommendations.recommend(conditions, route.origin(), route.returnTo(), null));
             Outcome result = weekend ? Outcome.AWAITING_MESSAGE : outcome(plan);
             String id = UUID.randomUUID().toString();
             mapper.insertRequest(id, session.sessionId(), input.contextType(), conditions, utc(conditions.visitAt()),
@@ -66,13 +81,14 @@ public class PlanService {
         });
     }
 
-    public WalkingPreview walkingPreview(RequestInput input) {
+    public WalkingPreview walkingPreview(String userId, RequestInput input) {
         if (input.contextType() != Context.AFTER_WORK || (input.transport() != null && input.transport() != Transport.WALK)) {
             throw ApiException.invalid("도보 미리보기는 AFTER_WORK와 WALK에 사용할 수 있습니다.");
         }
-        requireCoordinate(input.returnTo(), "returnTo");
-        Conditions conditions = afterWork(input, null);
-        return recommendations.previewWalking(conditions, input.origin(), input.returnTo());
+        RouteInput route = route(userId, input.origin(), input.returnTo(), true);
+        Conditions conditions = afterWork(input, null, new RouteInput(route.origin(), route.returnTo(), Transport.WALK,
+                route.avoidCategory()));
+        return recommendations.previewWalking(conditions, route.origin(), route.returnTo());
     }
 
     @Transactional(readOnly = true)
@@ -102,6 +118,41 @@ public class PlanService {
                 feedback(mapper.feedback(requestId)));
     }
 
+    @Transactional(readOnly = true)
+    public Plan version(String userId, String requestId, String planId) {
+        owned(userId, requestId, false);
+        return requirePlan(requestId, planId);
+    }
+
+    @Transactional
+    public RequestResult swap(String userId, String requestId, int stepNo, String key, SwapInput input) {
+        owned(userId, requestId, false);
+        return idempotent(userId, "swap:" + requestId + ":" + stepNo, key, input, RequestResult.class, () -> {
+            RequestRow row = owned(userId, requestId, true);
+            requireAfterWork(row);
+            State current = state(mapper.confirmation(requestId));
+            if (current == State.COMPLETED) {
+                throw conflict("완료한 코스는 수정할 수 없습니다.");
+            }
+            Plan base = requirePlan(requestId, input.basePlanId());
+            if (stepNo < 1 || stepNo > base.steps().size()) {
+                throw ApiException.invalid("코스에 포함된 방문 순서를 입력해 주세요.");
+            }
+            String category = stepCategory(base.steps().get(stepNo - 1));
+            Conditions saved = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
+            RouteInput route = route(userId, input.origin(), input.returnTo(), false);
+            Conditions proposed = replacement(saved, List.of(category), stepNo, base.steps().size());
+            Plan revised = first(recommendations.recommend(proposed, route.origin(), route.returnTo(), base));
+            if (revised == null) {
+                return new RequestResult(requestId, current, Outcome.NO_MATCH, saved, null);
+            }
+            Conditions stored = replacement(saved, saved.categories(), null, saved.maxStops());
+            savePlan(requestId, revised, stored);
+            updateRequest(requestId, stored, Outcome.PLAN_READY);
+            return new RequestResult(requestId, current, Outcome.PLAN_READY, stored, revised);
+        });
+    }
+
     @Transactional
     public RequestResult update(String userId, String requestId, String key, RequestInput input) {
         return idempotent(userId, "update:" + requestId, key, input, RequestResult.class, () -> {
@@ -113,9 +164,10 @@ public class PlanService {
             if (input.contextType() != null && input.contextType() != Context.AFTER_WORK) {
                 throw ApiException.invalid("추천 요청의 유형은 변경할 수 없습니다.");
             }
-            Conditions updated = afterWork(input, conditions(row));
+            RouteInput route = route(userId, input.origin(), input.returnTo(), false);
+            Conditions updated = afterWork(input, conditions(row), route);
             Plan previous = assemble(mapper.latestPlan(requestId));
-            Plan plan = first(recommendations.recommend(updated, input.origin(), input.returnTo(), previous));
+            Plan plan = first(recommendations.recommend(updated, route.origin(), route.returnTo(), previous));
             Outcome result = outcome(plan);
             savePlan(requestId, plan, updated);
             updateRequest(requestId, updated, result);
@@ -129,91 +181,149 @@ public class PlanService {
         if (mapper.confirmation(requestId) != null) {
             throw conflict("확정 전 초안만 삭제할 수 있습니다.");
         }
+        history.deleteMessages(requestId);
         mapper.deleteDraft(requestId);
     }
 
     @Transactional
     public MessageResult message(String userId, String requestId, String key, MessageInput input) {
+        owned(userId, requestId, false);
         return idempotent(userId, "chat:" + requestId, key, input, MessageResult.class, () -> {
-            RequestRow row = owned(userId, requestId, true);
-            if (input.text() == null || input.text().isBlank() || input.text().length() > 1000) {
-                throw ApiException.invalid("text를 1~1000자로 입력해 주세요.");
-            }
-            Plan base = null;
-            Conditions previous = conditions(row);
-            if (row.contextType() == Context.AFTER_WORK) {
-                if (state(mapper.confirmation(requestId)) == State.COMPLETED) {
-                    throw conflict("완료한 코스는 수정할 수 없습니다.");
-                }
-                requireCoordinate(input.origin(), "origin");
-                optionalCoordinate(input.returnTo(), "returnTo");
-                base = requirePlan(requestId, input.basePlanId());
-                previous = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
-            } else if (input.basePlanId() != null) {
-                base = requirePlan(requestId, input.basePlanId());
-            } else {
-                base = assemble(mapper.latestPlan(requestId));
-            }
+            MessageResult reply = respondToMessage(userId, requestId, input);
+            history.appendTurn(requestId, input.text().strip(), reply.answer(), reply.outcome(),
+                    reply.plan() == null ? null : reply.plan().planId());
+            return reply;
+        });
+    }
 
-            Conditions next = chat.apply(previous, input, row.contextType());
-            List<String> missing = new ArrayList<>();
-            if (row.contextType() == Context.WEEKEND && next.areaCode() == null) {
-                missing.add("area");
+    private MessageResult respondToMessage(String userId, String requestId, MessageInput input) {
+        RequestRow row = owned(userId, requestId, true);
+        if (input.text() == null || input.text().isBlank() || input.text().length() > 1000) {
+            throw ApiException.invalid("text를 1~1000자로 입력해 주세요.");
+        }
+        Plan base = null;
+        RouteInput route = null;
+        Conditions previous = conditions(row);
+        if (row.contextType() == Context.AFTER_WORK) {
+            if (state(mapper.confirmation(requestId)) == State.COMPLETED) {
+                throw conflict("완료한 코스는 수정할 수 없습니다.");
             }
-            if (next.visitAt() == null) {
-                missing.add("visitAt");
+            route = route(userId, input.origin(), input.returnTo(), false);
+            base = requirePlan(requestId, input.basePlanId());
+            previous = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
+        } else if (input.basePlanId() != null) {
+            base = requirePlan(requestId, input.basePlanId());
+        } else {
+            base = assemble(mapper.latestPlan(requestId));
+        }
+
+        Conditions next = chat.apply(previous, input, row.contextType());
+        Category namedTarget = base != null && row.contextType() == Context.AFTER_WORK
+                ? chat.namedReplacement(input.text()) : null;
+        if (namedTarget != null) {
+            List<Integer> steps = new ArrayList<>();
+            for (Step step : base.steps()) {
+                if (namedTarget.name().equals(stepCategory(step))
+                        && (next.replaceStep() == null || next.replaceStep() == step.stepNo())) {
+                    steps.add(step.stepNo());
+                }
             }
-            if (!missing.isEmpty()) {
-                updateRequest(requestId, next, Outcome.NEEDS_INPUT);
+            if (steps.size() != 1) {
                 return new MessageResult(requestId, Outcome.NEEDS_INPUT,
-                        "방문할 시·군·구와 날짜를 알려 주세요. 예를 들어 토요일 오후 2시 부산 해운대구라고 입력할 수 있어요.", missing, null);
-            }
-            if (next.replaceStep() != null && base != null && next.replaceStep() > base.steps().size()) {
-                return new MessageResult(requestId, Outcome.NEEDS_INPUT, "현재 코스에 있는 장소 순서를 알려 주세요.",
+                        "교체할 식당이나 카페를 하나로 정할 수 없어요. 바꿀 장소의 순서를 알려 주세요.",
                         List.of("stepNo"), null);
             }
-            if (row.contextType() == Context.AFTER_WORK && next.replaceStep() == null
-                    && equivalent(previous, next) && !chat.describesChange(input.text())) {
-                return new MessageResult(requestId, Outcome.NEEDS_INPUT,
-                        "바꿀 장소 유형, 방문 시간, 가용 시간이나 이동수단을 알려 주세요.", List.of("preference"), null);
+            next = replacement(next, List.of(namedTarget.name()), steps.getFirst(), base.steps().size());
+        }
+        List<String> missing = new ArrayList<>();
+        if (row.contextType() == Context.WEEKEND && next.areaCode() == null) {
+            missing.add("area");
+        }
+        if (next.visitAt() == null) {
+            missing.add("visitAt");
+        }
+        if (!missing.isEmpty()) {
+            updateRequest(requestId, next, Outcome.NEEDS_INPUT);
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT,
+                    "방문할 시·군·구와 날짜를 알려 주세요. 예를 들어 토요일 오후 2시 부산 해운대구라고 입력할 수 있어요.", missing, null);
+        }
+        if (next.replaceStep() != null && base != null && next.replaceStep() > base.steps().size()) {
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT, "현재 코스에 있는 장소 순서를 알려 주세요.",
+                    List.of("stepNo"), null);
+        }
+        if (row.contextType() == Context.AFTER_WORK && next.replaceStep() == null
+                && equivalent(previous, next) && !chat.describesChange(input.text())) {
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT,
+                    "바꿀 장소 유형, 방문 시간, 가용 시간이나 이동수단을 알려 주세요.", List.of("preference"), null);
+        }
+        boolean weekend = row.contextType() == Context.WEEKEND;
+        Plan basePlan = base;
+        List<Plan> options = recommendations.recommend(next, weekend ? null : route.origin(),
+                weekend ? null : route.returnTo(), base);
+        if (basePlan != null && chat.describesChange(input.text()) && next.replaceStep() == null) {
+            var previousStops = basePlan.steps().stream().map(this::visitId).toList();
+            options = options.stream().filter(option -> !option.steps().stream().map(this::visitId).toList()
+                    .equals(previousStops)).toList();
+        }
+        if (options.isEmpty()) {
+            if (weekend) {
+                updateRequest(requestId, next, Outcome.NO_MATCH);
             }
-            boolean weekend = row.contextType() == Context.WEEKEND;
-            Plan basePlan = base;
-            List<Plan> options = recommendations.recommend(next, weekend ? null : input.origin(),
-                    weekend ? null : input.returnTo(), base);
-            if (basePlan != null && chat.describesChange(input.text()) && next.replaceStep() == null) {
-                var previousStops = basePlan.steps().stream().map(Step::placeId).toList();
-                options = options.stream().filter(option -> !option.steps().stream().map(Step::placeId).toList()
-                        .equals(previousStops)).toList();
-            }
-            if (options.isEmpty()) {
-                if (weekend) {
-                    updateRequest(requestId, next, Outcome.NO_MATCH);
-                }
-                return new MessageResult(requestId, Outcome.NO_MATCH,
-                        "조건에 맞는 장소를 찾지 못했어요. 지역, 방문 시간이나 활동을 바꿔 보세요.", List.of(), null);
-            }
-            Plan plan = advisor.choose(options, next);
-            savePlan(requestId, plan, next);
-            updateRequest(requestId, next, Outcome.PLAN_READY);
-            String answer = "추천 코스는 " + plan.summary() + "입니다. 예상 소요 시간은 " + plan.totalMinutes() + "분입니다.";
-            if (plan.steps().stream().anyMatch(step -> step.recommendationReason().contains("확인이 필요"))) {
-                answer += " 일부 장소는 방문 전 운영시간을 확인해 주세요.";
-            }
-            return new MessageResult(requestId, Outcome.PLAN_READY, answer, List.of(), plan);
-        });
+            return new MessageResult(requestId, Outcome.NO_MATCH,
+                    "조건에 맞는 장소를 찾지 못했어요. 지역, 방문 시간이나 활동을 바꿔 보세요.", List.of(), null);
+        }
+        Plan plan = advisor.choose(options, next);
+        Conditions stored = namedTarget == null ? next : replacement(next, previous.categories(), null, previous.maxStops());
+        savePlan(requestId, plan, stored);
+        updateRequest(requestId, stored, Outcome.PLAN_READY);
+        String answer = "추천 코스는 " + plan.summary() + "입니다. 예상 소요 시간은 " + plan.totalMinutes() + "분입니다.";
+        if (plan.steps().stream().anyMatch(step -> step.recommendationReason().contains("확인이 필요"))) {
+            answer += " 일부 장소는 방문 전 운영시간을 확인해 주세요.";
+        }
+        return new MessageResult(requestId, Outcome.PLAN_READY, answer, List.of(), plan);
+    }
+
+    private String visitId(Step step) {
+        return step.eventSession() == null ? step.placeId() : step.eventSession().sessionId();
+    }
+
+    private String stepCategory(Step step) {
+        if (step.eventSession() != null) {
+            return step.category();
+        }
+        Candidate candidate = mapper.candidate(step.placeId());
+        return candidate != null && candidate.foodType() != null ? candidate.foodType() : step.category();
+    }
+
+    private Conditions replacement(Conditions conditions, List<String> categories, Integer step, Integer maxStops) {
+        return new Conditions(conditions.fatigueLevel(), conditions.areaCode(), conditions.visitAt(),
+                conditions.transport(), conditions.availableMinutes(), conditions.budgetLimitKrw(), categories, step,
+                maxStops, conditions.avoidCategory());
     }
 
     @Transactional
     public StateResult confirm(String userId, String id, ConfirmInput input) {
         requireAfterWork(owned(userId, id, true));
-        requirePlan(id, input.planId());
+        Plan selected = requirePlan(id, input.planId());
         var existing = mapper.confirmation(id);
-        if (existing != null && existing.planId().equals(input.planId())) {
-            return new StateResult(state(existing), confirmation(existing));
-        }
+        boolean alreadyConfirmed = existing != null && existing.planId().equals(input.planId());
         if (state(existing) == State.COMPLETED) {
+            if (alreadyConfirmed) {
+                return new StateResult(State.COMPLETED, confirmation(existing));
+            }
             throw conflict("완료한 코스의 확정 버전은 바꿀 수 없습니다.");
+        }
+        for (Step step : selected.steps()) {
+            if (step.eventSession() != null) {
+                var current = events.lock(step.eventSession().sessionId());
+                if (current == null || current.status() != Status.ACTIVE
+                        || !current.startsAt().equals(utc(step.arriveAt())) || !current.endsAt().equals(utc(step.leaveAt()))) {
+                    throw ApiException.conflict("EVENT_SESSION_UNAVAILABLE", "시간이 변경되었거나 이용할 수 없는 회차입니다. 새 코스를 추천받아 주세요.");
+                }
+            }
+        }
+        if (alreadyConfirmed) {
+            return new StateResult(State.CONFIRMED, confirmation(existing));
         }
         if (!Objects.equals(existing == null ? null : existing.planId(), input.expectedPlanId())) {
             throw ApiException.conflict("PLAN_VERSION_CONFLICT", "현재 확정한 코스가 변경되었습니다.");
@@ -296,13 +406,11 @@ public class PlanService {
                 && Objects.equals(previous.categories(), next.categories()) && Objects.equals(previous.maxStops(), next.maxStops());
     }
 
-    private Conditions afterWork(RequestInput input, Conditions current) {
+    private Conditions afterWork(RequestInput input, Conditions current, RouteInput route) {
         Fatigue fatigue = input.fatigueLevel() != null ? input.fatigueLevel() : current == null ? null : current.fatigueLevel();
         if (fatigue == null) {
             throw ApiException.invalid("fatigueLevel이 필요합니다.");
         }
-        requireCoordinate(input.origin(), "origin");
-        optionalCoordinate(input.returnTo(), "returnTo");
         int window = input.availableMinutes() != null ? input.availableMinutes() : current == null ? 240 : current.availableMinutes();
         Integer budget = input.budgetLimitKrw() != null ? input.budgetLimitKrw() : current == null ? null : current.budgetLimitKrw();
         if (window < 1 || window > 1440 || (budget != null && (budget < 0 || budget > 100_000_000))) {
@@ -314,7 +422,7 @@ public class PlanService {
             throw ApiException.invalid("지원하는 방문 날짜 범위를 확인해 주세요.");
         }
         Transport transport = input.transport() != null ? input.transport()
-                : current == null ? Transport.WALK : current.transport();
+                : current == null ? route.defaultTransport() : current.transport();
         List<String> categories = current == null ? List.of() : current.categories();
         if (input.preferredCategories() != null) {
             if (input.preferredCategories().size() > Category.values().length
@@ -327,8 +435,33 @@ public class PlanService {
         if (maxStops != null && (maxStops < 1 || maxStops > 2)) {
             throw ApiException.invalid("maxStops는 1 또는 2여야 합니다.");
         }
-        return new Conditions(fatigue, null, visitAt, transport, window, budget, categories, null, maxStops);
+        return new Conditions(fatigue, null, visitAt, transport, window, budget, categories, null, maxStops, route.avoidCategory());
     }
+
+    private RouteInput route(String userId, Coordinate origin, Coordinate returnTo, boolean requireReturn) {
+        var commute = commutes.find(userId);
+        boolean useSavedOrigin = origin == null && commute != null;
+        Coordinate resolvedOrigin = useSavedOrigin ? coordinate(commute.workStation()) : origin;
+        Coordinate resolvedReturn = returnTo == null && commute != null && (useSavedOrigin || requireReturn)
+                ? coordinate(commute.homeStation()) : returnTo;
+        if (resolvedOrigin == null) {
+            throw ApiException.invalid("origin 좌표를 입력하거나 출퇴근 동선을 저장해 주세요.");
+        }
+        requireCoordinate(resolvedOrigin, "origin");
+        if (requireReturn) {
+            requireCoordinate(resolvedReturn, "returnTo");
+        } else {
+            optionalCoordinate(resolvedReturn, "returnTo");
+        }
+        return new RouteInput(resolvedOrigin, resolvedReturn, useSavedOrigin ? commute.transport() : Transport.WALK,
+                commute == null ? null : commute.avoidCategory());
+    }
+
+    private Coordinate coordinate(Station station) {
+        return new Coordinate(station.latitude(), station.longitude());
+    }
+
+    private record RouteInput(Coordinate origin, Coordinate returnTo, Transport defaultTransport, Category avoidCategory) {}
 
     private void requireCoordinate(Coordinate point, String field) {
         if (point == null) {
@@ -436,7 +569,9 @@ public class PlanService {
         }
         mapper.insertPlan(id, plan, encode(conditions), utc(plan.estimatedHomeAt()));
         for (Step step : plan.steps()) {
-            mapper.insertStep(plan.planId(), step, utc(step.arriveAt()), utc(step.leaveAt()));
+            boolean fixed = step.eventSession() != null;
+            mapper.insertStep(plan.planId(), step, utc(step.arriveAt()), utc(step.leaveAt()),
+                    fixed ? step.eventSession().sessionId() : null, fixed ? step.name() : null);
         }
     }
 
@@ -444,11 +579,27 @@ public class PlanService {
         if (row == null) {
             return null;
         }
-        List<Step> steps = mapper.steps(row.planId()).stream().map(step -> new Step(step.stepNo(), step.placeId(),
-                step.name(), step.category(), step.latitude(), step.longitude(), outputTime(step.arriveAt()),
-                outputTime(step.leaveAt()), step.travelMinutesFromPrevious(), step.recommendationReason())).toList();
+        List<Step> steps = mapper.steps(row.planId()).stream().map(this::assembleStep).toList();
         return new Plan(row.planId(), row.parentPlanId(), row.summary(), row.totalMinutes(), row.extraTravelMinutes(),
                 row.returnTravelMinutes(), outputTime(row.estimatedHomeAt()), row.estimatedCostKrw(), steps);
+    }
+
+    private Step assembleStep(StepRow step) {
+        var start = outputTime(step.arriveAt());
+        var end = outputTime(step.leaveAt());
+        SessionInfo info = null;
+        String category = step.category();
+        if (step.eventSessionId() != null) {
+            var current = events.find(step.eventSessionId());
+            var status = current.status();
+            if (status == Status.ACTIVE && !current.endsAt().equals(step.leaveAt())) {
+                status = Status.STALE;
+            }
+            info = new SessionInfo(current.sessionId(), current.kind(), start, end, current.bookingUrl(), status);
+            category = current.kind().name();
+        }
+        return new Step(step.stepNo(), step.placeId(), step.name(), category, step.latitude(), step.longitude(),
+                start, end, step.travelMinutesFromPrevious(), step.recommendationReason(), info);
     }
 
     private Conditions conditions(RequestRow row) { return decode(row.conditionsJson(), Conditions.class); }
