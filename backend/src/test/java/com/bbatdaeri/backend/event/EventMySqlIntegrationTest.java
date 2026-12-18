@@ -114,10 +114,15 @@ class EventMySqlIntegrationTest {
     void refetchesKopisWithoutDuplicatesAndKeepsConfirmedDataWhenTheSupplierFails() throws IOException {
         var day = LocalDate.now(SEOUL).plusDays(1).format(DateTimeFormatter.ofPattern("uuuu.MM.dd"));
         var fail = new AtomicBoolean();
+        var transientBadRequest = new AtomicBoolean(true);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/pblprfr", request -> {
             assertTrue(URLDecoder.decode(request.getRequestURI().getRawQuery(), UTF_8).contains("service=sample+/="));
             if (request.getRequestURI().getPath().endsWith("/PF2026")) {
+                if (transientBadRequest.getAndSet(false)) {
+                    respond(request, 400, "");
+                    return;
+                }
                 if (fail.get()) {
                     respond(request, 503, "");
                     return;

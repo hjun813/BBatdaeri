@@ -3,6 +3,9 @@ package com.bbatdaeri.backend.event;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -70,14 +73,49 @@ class KopisClient {
             throw new IllegalStateException("BBATDAERI_KOPIS_API_KEY를 설정해 주세요.");
         }
         try {
+            return fetchXml(path, params);
+        } catch (RestClientResponseException exception) {
+            int status = exception.getStatusCode().value();
+            // The live KOPIS API has returned HTTP 400 for a valid detail ID that succeeded on replay.
+            if (status != 400 && status != 429 && !exception.getStatusCode().is5xxServerError()) {
+                throw failedRequest(path, status);
+            }
+            pauseBeforeRetry();
+            try {
+                return fetchXml(path, params);
+            } catch (RestClientResponseException retryFailure) {
+                throw failedRequest(path, retryFailure.getStatusCode().value());
+            }
+        }
+    }
+
+    private List<Element> fetchXml(String path, Map<String, ?> params) {
+        try {
             var payload = http.get().uri(builder -> {
                 builder.path(path).queryParam("service", "{service}");
                 params.forEach(builder::queryParam);
                 return builder.build(Map.of("service", key));
-            }).retrieve().body(byte[].class);
+            }).accept(MediaType.APPLICATION_XML).retrieve().body(byte[].class);
             return parse(payload);
-        } catch (RuntimeException exception) {
-            throw new IllegalStateException("KOPIS 요청 또는 응답 처리에 실패했습니다.");
+        } catch (RestClientResponseException exception) {
+            throw exception;
+        } catch (RestClientException exception) {
+            throw new IllegalStateException("KOPIS 연결 또는 응답 수신에 실패했습니다. " + path);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException("KOPIS XML 응답 처리에 실패했습니다. " + path);
+        }
+    }
+
+    private IllegalStateException failedRequest(String path, int status) {
+        return new IllegalStateException("KOPIS 요청에 실패했습니다. " + path + " HTTP " + status);
+    }
+
+    private void pauseBeforeRetry() {
+        try {
+            Thread.sleep(Duration.ofMillis(350));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("KOPIS 요청 재시도가 중단되었습니다.");
         }
     }
 
