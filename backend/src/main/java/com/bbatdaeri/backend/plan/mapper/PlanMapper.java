@@ -117,6 +117,20 @@ public interface PlanMapper {
     @Update("UPDATE plan_confirmations SET completed_at = UTC_TIMESTAMP(6) WHERE request_id = #{id} AND completed_at IS NULL")
     void complete(String id);
 
+    @Select("""
+            SELECT DISTINCT st.place_id
+            FROM plan_steps st
+            JOIN plans p ON p.plan_id = st.plan_id
+            JOIN plan_requests r ON r.request_id = p.request_id
+            JOIN planner_sessions s ON s.session_id = r.session_id
+            WHERE s.user_id = #{userId}
+              AND r.deleted_at IS NULL
+              AND r.created_at >= UTC_TIMESTAMP(6) - INTERVAL #{days} DAY
+            ORDER BY r.created_at DESC
+            LIMIT 30
+            """)
+    List<String> recentPlaceIds(@Param("userId") String userId, @Param("days") int days);
+
     @Select("SELECT satisfaction, comment, submitted_at FROM plan_feedback WHERE request_id = #{id}")
     FeedbackRow feedback(String id);
 

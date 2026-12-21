@@ -76,7 +76,12 @@ public class PlanService {
                     ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null)
                     : afterWork(input, null, route);
             List<Plan> options = weekend ? List.of()
-                    : recommendations.recommendAfterWorkOptions(conditions, route.origin(), route.returnTo(), optionCount);
+                    : recommendations.recommendAfterWorkOptions(
+                            conditions,
+                            route.origin(),
+                            route.returnTo(),
+                            optionCount,
+                            optionCount > 1 ? new HashSet<>(mapper.recentPlaceIds(session.userId(), 7)) : Set.of());
             Plan plan = first(options);
             Outcome result = weekend ? Outcome.AWAITING_MESSAGE : outcome(plan);
             String id = UUID.randomUUID().toString();
@@ -429,7 +434,7 @@ public class PlanService {
             throw ApiException.invalid("가용 시간(1~1440분) 또는 예산 범위를 확인해 주세요.");
         }
         OffsetDateTime visitAt = input.visitAt() != null ? input.visitAt()
-                : current == null ? OffsetDateTime.now(LOCAL_ZONE).withNano(0) : current.visitAt();
+                : current == null ? defaultAfterWorkDeparture() : current.visitAt();
         if (visitAt.getYear() < 1000 || visitAt.getYear() > 9998) {
             throw ApiException.invalid("지원하는 방문 날짜 범위를 확인해 주세요.");
         }
@@ -448,6 +453,12 @@ public class PlanService {
             throw ApiException.invalid("maxStops는 1 또는 2여야 합니다.");
         }
         return new Conditions(fatigue, null, visitAt, transport, window, budget, categories, null, maxStops, route.avoidCategory());
+    }
+
+    private OffsetDateTime defaultAfterWorkDeparture() {
+        OffsetDateTime now = OffsetDateTime.now(LOCAL_ZONE).withNano(0);
+        OffsetDateTime evening = now.toLocalDate().atTime(18, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
+        return now.isBefore(evening) ? evening : now;
     }
 
     private RouteInput route(String userId, Coordinate origin, Coordinate returnTo, boolean requireReturn) {

@@ -1,0 +1,15 @@
+package com.bbatdaeri.backend.place.dto;
+
+import java.math.BigDecimal;
+
+public record PlaceSummaryResponse(
+        String placeId,
+        String name,
+        String category,
+        String foodType,
+        String areaCode,
+        BigDecimal latitude,
+        BigDecimal longitude,
+        int expectedStayMin
+) {
+}

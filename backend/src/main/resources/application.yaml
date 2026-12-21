@@ -42,6 +42,12 @@ bbatdaeri:
     cron: ${BBATDAERI_TOUR_CRON:-}
 
   events:
+    movieglu-url: ${BBATDAERI_MOVIEGLU_URL:https://api-gate2.movieglu.com}
+    movieglu-client: ${BBATDAERI_MOVIEGLU_CLIENT:}
+    movieglu-api-key: ${BBATDAERI_MOVIEGLU_API_KEY:}
+    movieglu-authorization: ${BBATDAERI_MOVIEGLU_AUTHORIZATION:}
+    movieglu-territory: ${BBATDAERI_MOVIEGLU_TERRITORY:KR}
+    movieglu-cinemas: ${BBATDAERI_MOVIEGLU_CINEMAS:}
     kopis-url: ${BBATDAERI_KOPIS_URL:https://kopis.or.kr/openApi/restful}
     kopis-key: ${BBATDAERI_KOPIS_API_KEY:}
     kopis-days: ${BBATDAERI_KOPIS_DAYS:14}

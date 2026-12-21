@@ -1,5 +1,6 @@
 package com.bbatdaeri.backend.place.mapper;
 
+import com.bbatdaeri.backend.place.dto.PlaceSummaryResponse;
 import com.bbatdaeri.backend.place.model.Place;
 import com.bbatdaeri.backend.place.model.PlaceHours;
 import org.apache.ibatis.annotations.Mapper;
@@ -26,4 +27,29 @@ public interface PlaceMapper {
             ORDER BY service_date, weekday, start_minute, hours_id
             """)
     List<PlaceHours> findHours(@Param("placeId") String placeId);
+
+    @Select("""
+            <script>
+            SELECT place_id, name, category, food_type, area_code, latitude, longitude, expected_stay_min
+            FROM places
+            WHERE is_active = TRUE
+            <if test="category != null and category != ''">
+              AND (category = #{category} OR food_type = #{category})
+            </if>
+            <if test="areaCode != null and areaCode != ''">
+              AND area_code = #{areaCode}
+            </if>
+            <if test="query != null and query != ''">
+              AND name LIKE CONCAT('%', #{query}, '%')
+            </if>
+            ORDER BY verified_at DESC, place_id ASC
+            LIMIT #{limit}
+            </script>
+            """)
+    default List<PlaceSummaryResponse> searchPlaces(@Param("category") String category,
+                                                  @Param("areaCode") String areaCode,
+                                                  @Param("query") String query,
+                                                  @Param("limit") int limit) {
+        return List.of();
+    }
 }

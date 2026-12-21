@@ -1,67 +1,131 @@
 <script setup>
 import { ref } from "vue";
-import { useApp, useAction } from "./store";
-const props = defineProps({ title: String, stops: Object });
-const stop = defineModel("stop"),
-  address = defineModel("address");
+import { useApp, useAction, lineColor } from "./store";
+import { Search, X, Building2, Home } from "lucide-vue-next";
+
+const props = defineProps({
+  title: String,
+  kind: { type: String, default: "work" },
+  placeholder: { type: String, default: "역 이름을 검색하세요 (예: 역삼, 중계)" },
+});
+const station = defineModel();
 const s = useApp(),
-  query = ref(""),
-  results = ref([]),
-  searched = ref(false),
   { busy, error, run } = useAction();
+const query = ref(""),
+  results = ref([]),
+  searched = ref(false);
+
+function shortLine(lineName) {
+  if (!lineName) return "";
+  return lineName.replace(/^수도권\s*/, "").replace(/^서울\s*/, "");
+}
+
 function search() {
   run(async () => {
+    if (!query.value.trim()) return;
     searched.value = false;
-    results.value = [];
     results.value = await s.api(
-      "/addresses?q=" + encodeURIComponent(query.value.trim()),
+      "/stops?" + new URLSearchParams({ query: query.value.trim() }),
     );
     searched.value = true;
   });
 }
-function pick(a) {
-  address.value = a;
-  stop.value = a.label;
+
+function pick(result) {
+  station.value = result;
   results.value = [];
   searched.value = false;
   query.value = "";
 }
-function preset(e) {
-  stop.value = e.target.value;
-  address.value = null;
+
+function clearStation() {
+  station.value = null;
 }
 </script>
+
 <template>
-  <fieldset class="address-field">
-    <legend>{{ title }}</legend>
-    <div class="search-row">
+  <div class="station-box">
+    <div class="station-box-head">
+      <span class="station-box-label">
+        <Building2
+          v-if="kind === 'work'"
+          :size="15"
+          :stroke-width="2.1"
+          aria-hidden="true"
+        />
+        <Home v-else :size="15" :stroke-width="2.1" aria-hidden="true" />
+        <span>{{ title }} 근처 역</span>
+      </span>
+      <span v-if="station" class="station-box-status">선택 완료</span>
+    </div>
+
+    <div class="station-search-box">
+      <Search
+        :size="16"
+        :stroke-width="2"
+        class="station-search-icon"
+        aria-hidden="true"
+      />
       <input
         v-model="query"
-        :aria-label="title + ' 주소 검색'"
-        placeholder="도로명·지번 또는 건물명"
-        maxlength="120"
+        :aria-label="title + ' 역 검색'"
+        :placeholder="placeholder"
+        maxlength="80"
         @keydown.enter.prevent="search"
-      /><button type="button" :disabled="busy || !query.trim()" @click="search">
-        {{ busy ? "검색 중…" : "검색" }}
+      />
+      <button
+        type="button"
+        class="station-search-btn"
+        :disabled="busy || !query.trim()"
+        @click="search"
+      >
+        {{ busy ? "검색 중" : "검색" }}
       </button>
     </div>
+
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="searched && !results.length" class="note">검색 결과가 없습니다.</p>
-    <button
-      class="address-choice"
-      type="button"
-      v-for="a in results"
-      :key="a.address + a.label"
-      @click="pick(a)"
-    >
-      <b>{{ a.label }}</b> {{ a.address }}
-    </button>
-    <p v-if="address" class="note">선택 위치 · {{ address.address }}</p>
-    <label
-      >역으로 선택<select :value="address ? '' : stop" @change="preset">
-        <option v-if="address" disabled value="">검색한 위치 사용 중</option>
-        <option v-for="(_, name) in stops" :value="name">{{ name }}</option>
-      </select></label
-    >
-  </fieldset>
+    <p v-if="searched && !results.length" class="note station-note">
+      일치하는 역을 찾지 못했어요. 역 이름을 다시 확인해 주세요.
+    </p>
+
+    <div v-if="results.length" class="station-results">
+      <button
+        v-for="item in results"
+        :key="item.stationId"
+        class="station-result-item"
+        type="button"
+        @click="pick(item)"
+      >
+        <span class="station-result-left">
+          <span
+            class="line-dot"
+            :style="{ backgroundColor: lineColor(item.lineName) }"
+          ></span>
+          <strong>{{ item.name }}</strong>
+        </span>
+        <span class="station-result-line">{{ shortLine(item.lineName) }}</span>
+      </button>
+    </div>
+
+    <div v-if="station" class="selected-station-row">
+      <span class="selected-station-chip">
+        <span
+          class="line-dot"
+          :style="{ backgroundColor: lineColor(station.lineName) }"
+        ></span>
+        <span v-if="station.lineName" class="selected-station-line">
+          {{ shortLine(station.lineName) }}
+        </span>
+        <strong>{{ station.name }}</strong>
+        <button
+          type="button"
+          class="chip-remove-btn"
+          :aria-label="title + ' 역 선택 해제'"
+          @click="clearStation"
+        >
+          <X :size="13" :stroke-width="2.4" />
+        </button>
+      </span>
+    </div>
+  </div>
 </template>

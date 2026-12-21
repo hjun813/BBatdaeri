@@ -142,7 +142,13 @@ API 서버를 켜 두면 `.env`에 설정한 Spring cron으로 아래 작업을 
 | `BBATDAERI_KOPIS_CRON` | `0 20 4 * * *` | 매일 04시 20분 KOPIS 수집 |
 | `BBATDAERI_EVENT_FILE_CRON` | `0 30 5 * * *` | 매일 05시 30분 `BBATDAERI_EVENT_FILE`의 검수 회차 수집 |
 
-같은 공급처·작품·장소·시작 시각은 기존 회차를 갱신합니다. KOPIS 호출이 실패하면 마지막 저장 데이터를 유지하며, 자동 수집 회차는 72시간 동안 갱신되지 않으면 추천에서 제외합니다. 실패 후에는 같은 명령으로 다시 실행할 수 있습니다. 영화의 실제 상영시간은 검수 파일로 공급합니다. [KOBIS 공개 API 목록](https://www.kobis.or.kr/kobisopenapi/homepg/apiservice/searchServiceInfo.do)
+같은 공급처·작품·장소·시작 시각은 기존 회차를 갱신합니다. KOPIS 호출이 실패하면 마지막 저장 데이터를 유지하며, 자동 수집 회차는 72시간 동안 갱신되지 않으면 추천에서 제외합니다. 실패 후에는 같은 명령으로 다시 실행할 수 있습니다.
+
+### MovieGlu 영화 상영시간 조회
+
+MovieGlu에서 한국 극장 데이터 조회 권한과 사용할 극장 ID를 확인합니다. `.env`에 `BBATDAERI_MOVIEGLU_CLIENT`, `BBATDAERI_MOVIEGLU_API_KEY`, `BBATDAERI_MOVIEGLU_AUTHORIZATION`(제공받은 `Basic …` 전체 값), `BBATDAERI_MOVIEGLU_TERRITORY`(기본 `KR`)를 설정합니다. `BBATDAERI_MOVIEGLU_CINEMAS`에는 극장 ID를 쉼표로 구분해 최대 5곳 입력합니다. 지역 필터에서 조회하려면 각 ID 뒤에 `:SEOUL_SEONGDONG`처럼 프로젝트에서 사용하는 실제 지역 코드를 붙입니다. [MovieGlu 시작 가이드](https://developer.movieglu.com/v2/api-index/quick-start-guide/)
+
+서버를 재시작한 뒤 `GET /api/v1/event-sessions?date=YYYY-MM-DD&kind=MOVIE`로 조회합니다. 영화 회차 화면에서 설정한 극장들의 현재 상영시간을 실시간으로 읽습니다. 상영 시작은 공급처의 공지 시각이며 종료는 공급처 추정 시각입니다. 장르를 생략하면 공연과 영화가 함께 조회됩니다. 영화 데이터와 자격 증명은 요청마다 외부 서비스에서 조회·전송되며, 외부 회차를 로컬 DB에 저장하지 않습니다. 일정 추천에 사용할 영화는 기존 `BBATDAERI_EVENT_FILE` 경로로 검수한 회차를 적재합니다. 평가 계정은 공개 서비스에 사용하기 전에 공급처의 이용 조건을 확인하세요. [상영시간 API](https://developer.movieglu.com/v2/api-index/cinemashowtimes/) · [이용 조건](https://developer.movieglu.com/company/terms-of-use/)
 
 ## 테스트
 

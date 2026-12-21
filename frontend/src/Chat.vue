@@ -1,8 +1,19 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount, nextTick } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useApp, useAction } from "./store";
+import { useApp, useAction, planPath } from "./store";
 import ChatCourse from "./ChatCourse.vue";
+import TossEmoji from "./TossEmoji.vue";
+import ChargingLoader from "./ChargingLoader.vue";
+import {
+  Sparkles,
+  Plus,
+  MessageSquare,
+  Paperclip,
+  Mic,
+  ArrowUp,
+} from "lucide-vue-next";
+
 const s = useApp(),
   route = useRoute(),
   router = useRouter(),
@@ -11,12 +22,108 @@ const s = useApp(),
   messages = ref([]),
   active = ref(null),
   text = ref(String(route.query.text || "")),
-  thread = ref(null);
+  thread = ref(null),
+  stepCounts = ref({});
+
+const requestId =
+  typeof route.query.plan === "string" ? route.query.plan : null;
+const baseVersion =
+  typeof route.query.version === "string" ? route.query.version : null;
+let basePlanId = baseVersion;
+
+const visibleChats = computed(() =>
+  chats.value.filter((item) => requestId || item.contextType === "WEEKEND"),
+);
+
+const aiLoadingSteps = [
+  "입력해주신 동네와 분위기를 분석하고 있어요",
+  "동선 이탈이 적은 추천 장소를 찾는 중...",
+  "시간대별 최적의 주말 코스를 조합하고 있어요",
+];
+
+const welcomeCards = computed(() =>
+  route.query.plan
+    ? [
+        {
+          emoji: "🔄",
+          tone: "emerald",
+          title: "두 번째 장소 교체하기",
+          desc: "동선은 유지하고 다른 분위기의 장소로 변경",
+          prompt: "두 번째 장소를 다른 곳으로 바꿔줘",
+        },
+        {
+          emoji: "📍",
+          tone: "sky",
+          title: "한 곳만 가볍게 들르기",
+          desc: "피곤한 날 이동을 최소화한 1곳 집중 코스",
+          prompt: "한 곳만 가볍게 들르는 코스로 줄여줘",
+        },
+        {
+          emoji: "🍽️",
+          tone: "amber",
+          title: "첫 번째 장소 식당으로 변경",
+          desc: "퇴근 후 든든하게 저녁부터 해결하는 동선",
+          prompt: "첫 번째 장소를 근처 맛집 식당으로 바꿔줘",
+        },
+        {
+          emoji: "☕",
+          tone: "violet",
+          title: "조용한 카페 추가하기",
+          desc: "식사 후 여유롭게 쉬어갈 카페 스텝 추가",
+          prompt: "조용한 감성 카페도 코스에 추가해줘",
+        },
+      ]
+    : [
+        {
+          emoji: "🎨",
+          tone: "violet",
+          title: "토요일 성수 전시·카페",
+          desc: "감성 전시 보고 여유로운 커피 타임",
+          prompt: "토요일 성수에서 감성 전시 보고 여유로운 카페 코스 추천해줘",
+        },
+        {
+          emoji: "🌿",
+          tone: "emerald",
+          title: "일요일 강남 가벼운 산책",
+          desc: "걷기 좋은 공원과 브런치",
+          prompt: "일요일 강남에서 걷기 좋은 공원 산책과 브런치 코스 짜줘",
+        },
+        {
+          emoji: "☔",
+          tone: "sky",
+          title: "비 오는 날 실내 데이트",
+          desc: "이동 최소화 몰링 코스",
+          prompt: "주말 비 오는 날 이동 최소화한 실내 데이트 코스 추천해줘",
+        },
+        {
+          emoji: "🍜",
+          tone: "amber",
+          title: "혼자만의 미식 충전",
+          desc: "웨이팅 적은 로컬 맛집 투어",
+          prompt: "주말에 혼자 가기 좋은 웨이팅 적은 로컬 맛집과 카페 코스 추천해줘",
+        },
+      ],
+);
+
+function onCourseLoaded({ requestId: reqId, stepCount }) {
+  stepCounts.value = { ...stepCounts.value, [reqId]: stepCount };
+}
+
 onMounted(() =>
   run(async () => {
     chats.value = await s.api("/chats");
+    if (requestId) {
+      active.value = requestId;
+      messages.value = await s.listAll(planPath(requestId) + "/messages");
+      if (!basePlanId) {
+        const detail = await s.api(planPath(requestId));
+        basePlanId = (detail.confirmedPlan ?? detail.latestPlan)?.planId;
+      }
+      await scroll();
+    }
   }),
 );
+
 async function scroll() {
   await nextTick();
   thread.value?.scrollTo({
@@ -24,13 +131,23 @@ async function scroll() {
     behavior: "smooth",
   });
 }
+
 function age(t) {
-  const days = Math.floor((Date.now() / 1000 - t) / 86400);
-  return days === 0 ? "오늘" : days === 1 ? "어제" : days + "일 전";
+  const days = Math.floor((Date.now() - Date.parse(t)) / 86400000);
+  if (days === 0) return "오늘";
+  if (days === 1) return "어제";
+  if (days < 7) return days + "일 전";
+  return new Date(t).toLocaleDateString("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "numeric",
+    day: "numeric",
+  });
 }
+
 const upload = ref(null),
   listening = ref(false);
 let speech;
+
 function dictate() {
   if (listening.value) {
     speech?.stop();
@@ -48,7 +165,7 @@ function dictate() {
   speech.onresult = (e) => {
     text.value = (text.value + " " + e.results[0][0].transcript)
       .trim()
-      .slice(0, 1200);
+      .slice(0, 1000);
   };
   speech.onerror = () => {
     error.value = "음성 인식을 사용할 수 없습니다. 마이크 권한을 확인하세요.";
@@ -64,19 +181,21 @@ function dictate() {
     error.value = "음성 인식을 시작하지 못했어요.";
   }
 }
+
 onBeforeUnmount(() => speech?.abort());
+
 async function attach(e) {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
   if (!/\.(txt|md)$/i.test(file.name) || file.size > 4800) {
-    error.value = "1,200자 이내의 TXT 또는 MD 메모를 선택해 주세요.";
+    error.value = "1,000자 이내의 TXT 또는 MD 메모를 선택해 주세요.";
     return;
   }
   try {
     const value = await file.text();
-    if (value.length + text.value.length + 1 > 1200) {
-      error.value = "첨부를 포함해 1,200자 이내로 줄여 주세요.";
+    if (value.length + text.value.length + 1 > 1000) {
+      error.value = "첨부를 포함해 1,000자 이내로 줄여 주세요.";
       return;
     }
     error.value = "";
@@ -85,16 +204,16 @@ async function attach(e) {
     error.value = "파일을 읽지 못했습니다.";
   }
 }
+
 function choose(id) {
   run(async () => {
-    messages.value = [];
-    active.value = null;
-    messages.value = await s.api("/chats/" + id);
+    messages.value = await s.listAll(planPath(id) + "/messages");
     active.value = id;
     text.value = "";
     await scroll();
   });
 }
+
 function fresh() {
   active.value = null;
   messages.value = [];
@@ -102,110 +221,224 @@ function fresh() {
   error.value = "";
   if (route.query.plan) router.replace("/chat");
 }
+
+function sendPrompt(promptText) {
+  if (busy.value) return;
+  text.value = promptText;
+  send();
+}
+
 function send() {
   if (!text.value.trim()) return;
   run(async () => {
-    const data = await s.api("/chats/messages", "POST", {
-      text: text.value,
-      chatId: active.value,
-      planId: route.query.plan || null,
-      version: route.query.version ? Number(route.query.version) : null,
-    });
-    active.value = data.chatId;
-    messages.value = data.messages;
+    const mode = requestId ? "AFTER_WORK" : "WEEKEND";
+    if (!active.value) {
+      const created = await s.api("/plan-requests", "POST", {
+        contextType: mode,
+      });
+      active.value = created.requestId;
+    }
+    const body = { text: text.value.trim() };
+    if (mode === "AFTER_WORK") {
+      if (!basePlanId) throw Error("수정할 코스 버전을 먼저 선택해 주세요.");
+      Object.assign(
+        body,
+        await s.tripFor(
+          active.value,
+          route.query.source === "commute" ? "commute" : "current",
+        ),
+        { basePlanId },
+      );
+    }
+    const data = await s.api(planPath(active.value) + "/messages", "POST", body);
+    if (data.plan && mode === "AFTER_WORK") basePlanId = data.plan.planId;
+    if (data.plan?.steps?.length) {
+      onCourseLoaded({
+        requestId: active.value,
+        stepCount: data.plan.steps.length,
+      });
+    }
     text.value = "";
+    messages.value = await s.listAll(planPath(active.value) + "/messages");
     await scroll();
     chats.value = await s.api("/chats");
-    if (route.query.plan && data.messages.at(-1)?.planId) {
-      s.notify("수정안을 만들었습니다. 일정에서 확인해 주세요.");
-      router.push("/plans/" + route.query.plan);
-    }
   });
 }
 </script>
+
 <template>
   <div class="chat-grid">
+    <!-- 좌측 사이드바 (280px 고정) -->
     <aside class="card history">
-      <h2>주말 코스 대화</h2>
-      <small>최근 대화</small
-      ><button @click="fresh" :disabled="busy" class="primary full">
-        ✧ 새 코스 추천받기</button
-      ><button
-        v-for="c in chats"
-        class="history-item"
-        :disabled="busy || !!route.query.plan"
-        :class="{ selected: active === c.id }"
-        @click="choose(c.id)"
-      >
-        ◌ &nbsp; {{ c.title
-        }}<small v-if="c.createdAt">{{ age(c.createdAt) }}</small>
-      </button>
+      <div class="history-top">
+        <h2>주말 코스 대화</h2>
+        <button
+          type="button"
+          @click="fresh"
+          :disabled="busy"
+          class="primary full history-new-btn"
+        >
+          <Plus :size="16" :stroke-width="2" aria-hidden="true" />
+          <span>새 코스 대화</span>
+        </button>
+      </div>
+
+      <div class="history-list">
+        <div v-if="!visibleChats.length" class="history-empty">
+          <span class="icon-squircle icon-circle--slate" aria-hidden="true">
+            <MessageSquare :size="19" :stroke-width="1.8" />
+          </span>
+          <strong>아직 저장된 주말 코스가 없어요</strong>
+          <p>오른쪽에서 원하는 동네와 분위기를 말해보세요.</p>
+        </div>
+
+        <template v-else>
+          <span class="history-section-label">최근 대화</span>
+          <button
+            type="button"
+            v-for="c in visibleChats"
+            :key="c.requestId"
+            class="history-item"
+            :disabled="busy || !!route.query.plan"
+            :class="{ selected: active === c.requestId }"
+            @click="choose(c.requestId)"
+          >
+            <span class="history-item-title">{{ c.lastMessage || "새 주말 코스 대화" }}</span>
+            <span class="history-item-meta">
+              <small v-if="c.updatedAt">{{ age(c.updatedAt) }}</small>
+              <span class="history-badge">
+                {{
+                  stepCounts[c.requestId]
+                    ? stepCounts[c.requestId] + "곳"
+                    : c.contextType === "WEEKEND"
+                      ? "주말 코스"
+                      : "퇴근길"
+                }}
+              </span>
+            </span>
+          </button>
+        </template>
+      </div>
     </aside>
+
+    <!-- 우측 채팅 워크스페이스 -->
     <section class="card chat">
-      <header>
-        <img class="bot" src="/images/mascot.webp" alt="" />
+      <header class="chat-header">
+        <span class="icon-squircle icon-circle--emerald" aria-hidden="true">
+          <Sparkles :size="20" :stroke-width="1.8" />
+        </span>
         <div>
           <h2>AI 빳대리 {{ route.query.plan ? "퇴근길" : "주말" }} 플래너</h2>
           <p>
             {{
               route.query.plan
                 ? "바꾸고 싶은 장소나 조건을 알려주세요."
-                : "원하는 지역과 분위기에 맞춰 주말 코스를 찾아요."
+                : "원하는 지역과 분위기에 맞춰 동선까지 짜드려요."
             }}
           </p>
         </div>
       </header>
+
+      <!-- 독립 스크롤 영역 -->
       <div class="thread" ref="thread">
-        <div class="bubble assistant">
-          {{ s.user?.nickname }}님,
-          {{
-            route.query.plan
-              ? "어느 부분을 바꾸고 싶으세요?"
-              : "이번 주말엔 어떤 충전이 필요하세요? 방문할 날짜, 지역과 원하는 활동을 알려주세요."
-          }}
+        <!-- 초기 웰컴 뷰 (Empty Chat View) -->
+        <div v-if="!messages.length && !busy" class="welcome-view">
+          <div class="welcome-hero">
+            <img
+              class="mascot-badge is-hero"
+              src="/images/bb_mascot/bb_coffee.png"
+              alt="빳대리 주말 플래너 마스코트"
+              width="82"
+              height="82"
+            />
+            <h1>
+              {{
+                route.query.plan
+                  ? "코스의 어느 부분을 바꿔볼까요?"
+                  : "이번 주말, 어떻게 충전할까요?"
+              }}
+            </h1>
+            <p>
+              {{
+                route.query.plan
+                  ? "마음에 드는 곳은 남기고 원하는 조건만 편하게 말해보세요."
+                  : "지역, 동행, 분위기만 알려주면 동선까지 짜드려요."
+              }}
+            </p>
+          </div>
+
+          <div class="welcome-prompts" aria-label="추천 프롬프트">
+            <button
+              type="button"
+              v-for="card in welcomeCards"
+              :key="card.title"
+              class="prompt-card"
+              :disabled="busy"
+              @click="sendPrompt(card.prompt)"
+            >
+              <span
+                class="icon-squircle is-sm"
+                :class="'icon-circle--' + card.tone"
+                aria-hidden="true"
+              >
+                <TossEmoji :symbol="card.emoji" :size="19" />
+              </span>
+              <span class="prompt-card-text">
+                <strong>{{ card.title }}</strong>
+                <small>{{ card.desc }}</small>
+              </span>
+            </button>
+          </div>
         </div>
-        <div
-          v-for="(m, i) in messages"
-          :key="[active, i, m.planId].join('/')"
-          :class="['bubble', m.role]"
-        >
-          {{ m.body
-          }}<ChatCourse
-            v-if="m.planId"
-            :key="m.planId"
-            :id="m.planId"
-            :version="m.planVersion"
-            :blocked="busy"
-          />
-        </div>
-        <p v-if="busy" class="note" role="status">불러오는 중…</p>
+
+        <!-- 일반 채팅 스레드 -->
+        <template v-else>
+          <div
+            v-for="m in messages"
+            :key="m.messageId"
+            :class="['bubble', m.role.toLowerCase(), { 'has-course': !!m.planId }]"
+          >
+            <p v-if="m.text" class="bubble-text">{{ m.text }}</p>
+            <ChatCourse
+              v-if="m.planId"
+              :key="m.planId"
+              :id="active"
+              :version="m.planId"
+              :source="route.query.source === 'commute' ? 'commute' : undefined"
+              @loaded="onCourseLoaded"
+            />
+          </div>
+          <div v-if="busy" class="chat-loading-wrap">
+            <ChargingLoader :steps="aiLoadingSteps" :cards="1" compact />
+          </div>
+        </template>
       </div>
+
+      <!-- 하단 입력창 -->
       <div class="composer">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <div class="prompts">
+
+        <div v-if="messages.length" class="prompts">
           <button
+            type="button"
             v-for="q in route.query.plan
               ? [
-                  '두 번째 장소를 카페로 바꿔줘',
-                  '걷는 시간을 줄여줘',
+                  '두 번째 장소를 바꿔줘',
+                  '한 곳만 들르고 싶어',
                   '첫 번째만 식당으로 바꿔줘',
                 ]
-              : messages.length
-                ? [
-                    '감성 카페도 추가해줘',
-                    '다른 식당으로 교체',
-                    '예산 5만 원 이내로 맞춰줘',
-                  ]
-                : [
-                    '토요일 성수에서 전시와 카페',
-                    '일요일 강남에서 가벼운 산책',
-                    '주말 실내 데이트',
-                  ]"
-            @click="text = q"
+              : [
+                  '감성 카페도 추가해줘',
+                  '다른 식당으로 교체해줘',
+                  '2시간 이내로 맞춰줘',
+                ]"
+            :key="q"
+            @click="sendPrompt(q)"
           >
             {{ q }}
           </button>
         </div>
+
         <input
           type="file"
           hidden
@@ -213,7 +446,7 @@ function send() {
           accept=".txt,.md"
           @change="attach"
         />
-        <form @submit.prevent="send">
+        <form class="composer-box" @submit.prevent="send">
           <button
             type="button"
             class="iconbtn"
@@ -221,11 +454,7 @@ function send() {
             aria-label="텍스트 메모 첨부"
             @click="upload.click()"
           >
-            <svg viewBox="0 0 24 24">
-              <path
-                d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4.5 4.5 0 1 1 6.4 6.4l-9 9a2.3 2.3 0 1 1-3.3-3.3L15 5"
-              />
-            </svg>
+            <Paperclip :size="18" :stroke-width="1.8" />
           </button>
           <button
             type="button"
@@ -235,29 +464,24 @@ function send() {
             :aria-pressed="listening"
             @click="dictate"
           >
-            <svg viewBox="0 0 24 24">
-              <rect x="9" y="2" width="6" height="13" rx="3" />
-              <path d="M5 10a7 7 0 0 0 14 0M12 18v4" />
-            </svg>
+            <Mic :size="18" :stroke-width="1.8" />
           </button>
           <input
             v-model="text"
             required
-            maxlength="1200"
-            placeholder="원하는 코스나 조건을 입력해 보세요…"
+            maxlength="1000"
+            placeholder="원하는 동네, 요일, 분위기를 자유롭게 입력해 보세요…"
             aria-label="플래너에게 메시지"
-          /><button
-            class="send"
+          />
+          <button
+            class="send-btn"
+            :class="{ ready: !!text.trim() && !busy }"
             aria-label="메시지 보내기"
             :disabled="busy || !text.trim()"
           >
-            ➜
+            <ArrowUp :size="18" :stroke-width="2" />
           </button>
         </form>
-        <small
-          >메모와 음성 입력을 확인하세요. 대화와 장소 후보가 AI에
-          전달됩니다.</small
-        >
       </div>
     </section>
   </div>

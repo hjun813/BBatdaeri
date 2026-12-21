@@ -18,14 +18,7 @@ const model = defineModel({ required: true });
         </option>
       </select></label
     ><label
-      >예산 상한 (선택)<input
-        type="number"
-        min="0"
-        max="2147483647"
-        v-model="model.budget"
-        placeholder="제한 없음 · 원" /></label
-    ><label
-      >출발 일시 · 비우면 지금 출발 (한국 시간)<input
+      >출발 일시 · 비우면 오늘 오후 6시 또는 현재 시각 중 늦은 시각 (한국 시간)<input
         type="datetime-local"
         v-model="model.time"
     /></label>

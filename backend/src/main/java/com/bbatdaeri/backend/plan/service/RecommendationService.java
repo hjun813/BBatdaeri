@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -45,15 +46,20 @@ public class RecommendationService {
     }
 
     List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base) {
-        return recommend(conditions, origin, returnTo, base, 8, false);
+        return recommend(conditions, origin, returnTo, base, 8, false, Set.of());
     }
 
     List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo, int count) {
-        return recommend(conditions, origin, returnTo, null, count, count > 1);
+        return recommendAfterWorkOptions(conditions, origin, returnTo, count, Set.of());
+    }
+
+    List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo,
+                                         int count, Set<String> recentPlaceIds) {
+        return recommend(conditions, origin, returnTo, null, count, count > 1, recentPlaceIds);
     }
 
     private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
-                                 int limit, boolean diversify) {
+                                 int limit, boolean diversify, Set<String> recentPlaceIds) {
         int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
         boolean afterWork = origin != null;
         boolean hasFixedShow = conditions.categories() != null
@@ -115,7 +121,7 @@ public class RecommendationService {
                 .filter(step -> demoIds.contains(step.placeId())).count());
         Comparator<Plan> rank = priority.thenComparingInt(Plan::totalMinutes);
         if (diversify) {
-            return distinctOptions(options, byDemoCount, rank, limit);
+            return distinctOptions(options, byDemoCount, rank, limit, recentPlaceIds);
         }
         return options.stream().sorted(byDemoCount.thenComparing(rank)).limit(limit).toList();
     }
@@ -132,11 +138,24 @@ public class RecommendationService {
     }
 
     private List<Plan> distinctOptions(List<Plan> candidates, Comparator<Plan> byDemoCount,
-                                       Comparator<Plan> rank, int limit) {
+                                       Comparator<Plan> rank, int limit, Set<String> recentPlaceIds) {
         Set<String> shownPlaces = new HashSet<>();
         List<Plan> selected = new ArrayList<>();
-        var order = byDemoCount.thenComparingLong(plan -> plan.steps().stream()
-                .filter(step -> shownPlaces.contains(step.placeId())).count()).thenComparing(rank);
+        Set<String> recent = recentPlaceIds == null ? Set.of() : recentPlaceIds;
+        Map<String, Integer> jitter = new HashMap<>();
+        for (Plan candidate : candidates) {
+            jitter.put(candidate.planId(), ThreadLocalRandom.current().nextInt(12));
+        }
+        Comparator<Plan> byRecent = Comparator.comparingLong(plan -> plan.steps().stream()
+                .filter(step -> recent.contains(step.placeId())).count());
+        Comparator<Plan> byVariety = Comparator.comparingInt(plan ->
+                travelBurden(plan) + jitter.getOrDefault(plan.planId(), 0));
+        var order = byDemoCount
+                .thenComparingLong(plan -> plan.steps().stream()
+                        .filter(step -> shownPlaces.contains(step.placeId())).count())
+                .thenComparing(byRecent)
+                .thenComparing(byVariety)
+                .thenComparing(rank);
         while (selected.size() < limit && !candidates.isEmpty()) {
             Plan next = candidates.stream().min(order).orElseThrow();
             selected.add(next);

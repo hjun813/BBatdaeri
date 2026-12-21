@@ -2,6 +2,7 @@ package com.bbatdaeri.backend.place.controller;
 
 import com.bbatdaeri.backend.error.ApiError;
 import com.bbatdaeri.backend.place.dto.PlaceDetailResponse;
+import com.bbatdaeri.backend.place.dto.PlaceSummaryResponse;
 import com.bbatdaeri.backend.place.service.PlaceService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -15,7 +16,10 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/places")
@@ -26,6 +30,19 @@ public class PlaceController {
 
     public PlaceController(PlaceService placeService) {
         this.placeService = placeService;
+    }
+
+    @GetMapping
+    @Operation(
+            summary = "탐색용 장소 목록 조회",
+            description = "지도 및 탐색 화면에 표시할 활성 장소 목록을 카테고리·지역·검색어 기준으로 조회합니다."
+    )
+    public List<PlaceSummaryResponse> list(
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String areaCode,
+            @RequestParam(required = false) String query,
+            @RequestParam(defaultValue = "60") int limit) {
+        return placeService.search(category, areaCode, query, limit);
     }
 
     @GetMapping("/{placeId}")

@@ -31,8 +31,14 @@ const store = useApp(),
   });
 const initialized = store.init();
 router.beforeEach(async (to) => {
+  store.routeLoading = true;
   await initialized;
   if (to.meta.auth && !store.user)
     return { path: "/login", query: { next: to.fullPath } };
+});
+router.afterEach(() => {
+  setTimeout(() => {
+    store.routeLoading = false;
+  }, 160);
 });
 app.use(router).mount("#app");

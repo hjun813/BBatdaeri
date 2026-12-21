@@ -1,233 +1,832 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { useRouter } from "vue-router";
-import { useApp, useAction, batteries, modes } from "./store";
+import {
+  useApp,
+  useAction,
+  batteries,
+  batteryTone,
+  modes,
+  clock,
+  seoulDate,
+  shortStation,
+  formatDuration,
+  lineColor,
+  resolveTrip,
+  afterWorkInput,
+  courseLink,
+} from "./store";
 import Options from "./Options.vue";
+import TossEmoji from "./TossEmoji.vue";
+import ChargingLoader from "./ChargingLoader.vue";
+import ExploreMap from "./ExploreMap.vue";
+import {
+  Search,
+  SlidersHorizontal,
+  ChevronDown,
+  ArrowRight,
+  ArrowUpRight,
+  Sparkles,
+  RefreshCw,
+  MapPin,
+  Plus,
+  X,
+  Clock,
+  Map as MapIcon,
+  List as ListIcon,
+} from "lucide-vue-next";
+
 const s = useApp(),
   router = useRouter(),
   { busy, error, run } = useAction();
-const options = ref({
-    category: "MIX",
-    availableMin: 180,
-    budget: "",
-    time: "",
-  }),
-  open = ref(false),
-  spot = ref(false);
-const current = computed(() => batteries.find((x) => x[0] === s.battery));
-const sample = computed(
-  () =>
-    s.catalog.places.find(
-      (p) =>
-        p.region === (s.user?.workStop || "강남역") && p.category === "CAFE",
-    ) || s.catalog.places[0],
-);
-const stats = ref({}),
-  picked = ref(false);
-onMounted(() =>
-  run(async () => {
-    await Promise.all([s.loadCatalog(), s.loadDefaults()]);
-    if (!picked.value) s.battery = s.defaults.battery;
-    if (s.user)
-      stats.value = await s.api(
-        "/home/summary" + (sample.value ? "?placeId=" + sample.value.id : ""),
+
+// Commute & After-work recommender state
+const options = ref({ category: "MIX", availableMin: 180, time: "" });
+const filterOpen = ref(false),
+  source = ref("current"),
+  commute = ref(null),
+  result = ref(null),
+  activePlanIndex = ref(0);
+const resultSource = ref("current");
+const resultOrigin = ref(null);
+const resultBattery = ref(s.battery);
+const recommending = ref(false);
+
+// Explore Places & Map sync state
+const places = ref([]);
+const placesLoading = ref(false);
+const searchQuery = ref("");
+const activeTab = ref("ALL");
+const hoveredPlaceId = ref(null);
+const selectedPlace = ref(null);
+const mobileView = ref("list"); // 'list' | 'map'
+
+// Today's Events
+const events = ref([]);
+
+// Smooth battery percentage count-up/down
+const displayBattery = ref(s.battery);
+let rafId;
+watch(
+  () => s.battery,
+  (target, prev) => {
+    cancelAnimationFrame(rafId);
+    const startVal = Number.isFinite(displayBattery.value)
+      ? displayBattery.value
+      : prev ?? target;
+    const startTime = performance.now();
+    const duration = 380;
+    const step = (now) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      displayBattery.value = Math.round(
+        startVal + (target - startVal) * eased,
       );
-  }),
+      if (progress < 1) rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+  },
 );
+onBeforeUnmount(() => cancelAnimationFrame(rafId));
+
+const tone = computed(() => batteryTone(s.battery));
+const resultTone = computed(() => batteryTone(resultBattery.value));
+const picks = computed(() => result.value?.options ?? []);
+const activePlan = computed(() => picks.value[activePlanIndex.value] ?? null);
+
+const batteryEmojis = { high: "⚡", mid: "🌤️", low: "🪫" };
+
+const exploreTabs = [
+  { key: "ALL", label: "추천" },
+  { key: "FOOD", label: "식사·카페" },
+  { key: "CULTURE", label: "문화·전시" },
+  { key: "OUTDOOR", label: "야외·산책" },
+  { key: "EVENTS", label: "영화·공연" },
+];
+
+const areaLabels = {
+  SEOUL_GANGNAM: "강남",
+  SEOUL_SEONGDONG: "성수·성동",
+  SEOUL_JONGNO: "종로",
+  SEOUL_MAPO: "마포·홍대",
+  SEOUL_SONGPA: "송파·잠실",
+  SEOUL_YONGSAN: "용산",
+  SEOUL_NOWON: "노원",
+  SEOUL_SEOCHO: "서초",
+};
+
+const categoryLabels = {
+  RESTAURANT: "식사·저녁",
+  FOOD: "식사·카페",
+  CAFE: "카페",
+  CULTURE: "문화·전시",
+  OUTDOOR: "야외·산책",
+  ATTRACTION: "볼거리",
+};
+
+const transportShort = { WALK: "도보", TRANSIT: "이동", CAR: "차량" };
+
+function placeImage(place) {
+  const cat = place.foodType || place.category;
+  if (cat === "CAFE") return "/images/cafe.webp";
+  if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
+  if (cat === "OUTDOOR") return "/images/outdoor.webp";
+  if (place.name?.includes("서점") || place.name?.includes("북"))
+    return "/images/bookshop.webp";
+  return "/images/culture.webp";
+}
+
+function areaName(code) {
+  if (!code) return "서울";
+  return areaLabels[code] || code.replace(/^SEOUL_/, "서울 ");
+}
+
+function shortLine(lineName) {
+  if (!lineName) return "";
+  return lineName.replace(/^수도권\s*/, "").replace(/^서울\s*/, "");
+}
+
+function stationLabel(name) {
+  if (!name) return "";
+  const clean = shortStation(name);
+  return clean.endsWith("역") ? clean : clean + "역";
+}
+
+function courseTitle(plan) {
+  const names = (plan.steps ?? []).map((st) => st.name).filter(Boolean);
+  if (names.length === 1) return names[0];
+  if (names.length > 1) return names.join(" · ");
+  return (plan.summary || "추천 퇴근 코스").replace(/^\d+\.\s*/, "");
+}
+
+function courseReason(plan) {
+  const first = plan.steps?.[0];
+  if (first?.recommendationReason) return first.recommendationReason;
+  return "퇴근길 동선에 맞춰 추천한 맞춤 충전 코스예요";
+}
+
+const originDisplayName = computed(() =>
+  resultOrigin.value?.stationName
+    ? stationLabel(resultOrigin.value.stationName)
+    : "현재 위치",
+);
+
+const loadingSteps = computed(() => {
+  const routeText =
+    commute.value?.workStation?.name && commute.value?.homeStation?.name
+      ? `${shortStation(commute.value.workStation.name)} → ${shortStation(commute.value.homeStation.name)}`
+      : "오늘의";
+  return [
+    `${routeText} 퇴근 동선을 확인하고 있어요`,
+    "현재 배터리 상태에 딱 맞는 충전 장소를 찾는 중...",
+    "귀가 시간을 고려해 최적 코스를 조합하고 있어요",
+  ];
+});
+
+const filteredPlaces = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return places.value.filter((p) => {
+    const matchTab =
+      activeTab.value === "ALL" ||
+      activeTab.value === "EVENTS" ||
+      p.category === activeTab.value ||
+      p.foodType === activeTab.value;
+    const matchQuery =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      areaName(p.areaCode).toLowerCase().includes(q);
+    return matchTab && matchQuery;
+  });
+});
+
+const shelves = computed(() => {
+  if (activeTab.value === "EVENTS") return [];
+  if (activeTab.value !== "ALL" || searchQuery.value.trim()) {
+    return [
+      {
+        key: "filtered",
+        title: searchQuery.value.trim()
+          ? `'${searchQuery.value.trim()}' 검색 결과`
+          : exploreTabs.find((t) => t.key === activeTab.value)?.label || "추천 장소",
+        items: filteredPlaces.value,
+      },
+    ];
+  }
+  const byFood = filteredPlaces.value.filter(
+    (p) => p.category === "FOOD" || p.foodType === "RESTAURANT" || p.foodType === "CAFE",
+  );
+  const byCulture = filteredPlaces.value.filter((p) => p.category === "CULTURE");
+  const byOutdoor = filteredPlaces.value.filter((p) => p.category === "OUTDOOR");
+  const groups = [];
+  if (byFood.length) groups.push({ key: "food", title: "퇴근 후 식사 · 카페", items: byFood });
+  if (byCulture.length)
+    groups.push({ key: "culture", title: "가볍게 들르는 문화 · 전시", items: byCulture });
+  if (byOutdoor.length)
+    groups.push({ key: "outdoor", title: "바람 쐬기 좋은 산책 스팟", items: byOutdoor });
+  if (!groups.length && filteredPlaces.value.length) {
+    groups.push({ key: "all", title: "서울 충전 스팟", items: filteredPlaces.value });
+  }
+  return groups;
+});
+
+const groupedEvents = computed(() => {
+  const map = new Map();
+  for (const item of events.value) {
+    const key = `${item.title}__${item.venueName}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        title: item.title,
+        venueName: item.venueName,
+        kind: item.session?.kind || "MOVIE",
+        sessions: [],
+      });
+    }
+    map.get(key).sessions.push(item.session);
+  }
+  return Array.from(map.values())
+    .map((group) => ({
+      ...group,
+      times: [...group.sessions]
+        .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
+        .slice(0, 3),
+    }))
+    .slice(0, 6);
+});
+
+async function loadPlaces() {
+  placesLoading.value = true;
+  try {
+    const data = await s.api("/places?limit=60");
+    places.value = Array.isArray(data) ? data : [];
+  } catch {
+    places.value = [];
+  } finally {
+    placesLoading.value = false;
+  }
+}
+
+async function loadEvents() {
+  if (!s.user) return;
+  try {
+    const data = await s.api(
+      "/event-sessions?" + new URLSearchParams({ date: seoulDate() }),
+    );
+    events.value = Array.isArray(data) ? data : [];
+  } catch {
+    events.value = [];
+  }
+}
+
+onMounted(() => {
+  loadPlaces();
+  if (s.user) {
+    run(async () => {
+      commute.value = await s.loadCommute();
+      if (commute.value?.workStation) source.value = "commute";
+    });
+    loadEvents();
+  }
+});
+
+watch(
+  () => s.user?.userId,
+  (uid) => {
+    if (uid) {
+      s.loadCommute().then((c) => {
+        commute.value = c;
+        if (c?.workStation) source.value = "commute";
+      }).catch(() => {});
+      loadEvents();
+    }
+  },
+);
+
+function selectPlace(place) {
+  selectedPlace.value = place;
+}
+
+function sendPlaceToChat(place) {
+  router.push({
+    path: "/chat",
+    query: {
+      text: `${place.name} 포함해서 ${areaName(place.areaCode)} 근처 충전 코스 짜줘`,
+    },
+  });
+}
+
 function create() {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
-    if (!s.user.workStop) {
-      s.notify("추천에 사용할 회사와 집 위치를 저장해 주세요.");
-      return router.push("/commute");
+    recommending.value = true;
+    selectedPlace.value = null;
+    try {
+      const departureSource = source.value;
+      const stationName =
+        departureSource === "commute" ? commute.value?.workStation.name : null;
+      const { origin, returnTo, accuracy } = await resolveTrip(
+        commute.value,
+        departureSource,
+      );
+      if (departureSource === "current" && accuracy > 1000) {
+        throw Error(
+          "현재 위치 오차가 약 " +
+            Math.ceil(accuracy / 1000) +
+            "km예요. 위치를 다시 확인하거나 저장한 회사 근처 역을 출발지로 선택해 주세요.",
+        );
+      }
+      const trip = { origin, returnTo };
+      const chosenBattery = s.battery;
+      const minCraftDelay = new Promise((resolve) => setTimeout(resolve, 1650));
+      const [recommendation] = await Promise.all([
+        s.api(
+          "/plan-requests?optionCount=3",
+          "POST",
+          afterWorkInput(
+            trip,
+            options.value,
+            chosenBattery,
+            commute.value?.transport ?? "WALK",
+          ),
+        ),
+        minCraftDelay,
+      ]);
+      s.rememberTrip(recommendation.requestId, trip);
+      resultSource.value = departureSource;
+      resultOrigin.value = { ...origin, accuracy, stationName };
+      resultBattery.value = chosenBattery;
+      activePlanIndex.value = 0;
+      result.value = recommendation;
+    } finally {
+      recommending.value = false;
     }
-    const o = options.value;
-    const d = await s.api("/plans", "POST", {
-      title: "퇴근길 충전 코스",
-      battery: s.battery,
-      category: o.category,
-      availableMin: o.availableMin,
-      budget: o.budget === "" ? null : Number(o.budget),
-      departure: o.time ? o.time + ":00+09:00" : null,
-    });
-    s.notify("퇴근길 코스를 만들었습니다.");
-    router.push("/plans/" + d.plan.id);
   });
 }
 </script>
+
 <template>
-  <div class="home-grid">
-    <section class="card hero">
-      <div>
-        <p>
-          {{ s.user ? s.user.nickname + "님, " : "" }}오늘 하루도 고생 많았어요
-          ☕
-        </p>
-        <h1>
-          내 퇴근 배터리
-          <strong :class="'level l' + s.battery"
-            >{{ current[2] }} {{ s.battery }}%</strong
-          >
-        </h1>
-        <p>
-          <b>{{ current[1] }}</b><br />퇴근길에 어디서 충전할까요?
-        </p>
-      </div>
-      <img src="/images/mascot.webp" alt="가방을 들고 인사하는 빳대리" />
-    </section>
-    <section class="card controls">
-      <RouterLink class="route-label" to="/commute"
-        >현재 설정: 회사 ({{ s.user?.workStop || "강남역" }}) → 집 ({{
-          s.user?.homeStop || "판교역"
-        }}) <span>›</span></RouterLink
-      >
-      <p class="chips">
-        <span>{{
-          s.user?.workStop
-            ? [modes[s.user.transport], s.defaults.commute]
-                .filter(Boolean)
-                .join(" · ")
-            : "예시 동선"
-        }}</span><button
-          class="chip"
-          @click="open = !open"
-          :aria-expanded="open"
-        >
-          가용 시간 {{ options.availableMin / 60 }}시간 · 조건 변경 ⌄
-        </button>
-      </p>
-      <h3>오늘 내 피로도는?</h3>
-      <div class="battery-choices">
-        <button
-          v-for="[n, label, icon] in batteries"
-          :class="{ selected: s.battery === n }"
-          :aria-pressed="s.battery === n"
-          @click="
-            picked = true;
-            s.battery = n;
-          "
-        >
-          {{ label }} {{ icon }}
-        </button>
-      </div>
-      <div class="taste" aria-label="오늘의 취향">
-        <button
-          v-for="(label, k) in {
-            MIX: '알아서 조합',
-            FOOD: '밥·카페',
-            CULTURE: '볼거리',
-            OUTDOOR: '바람 쐬기',
-          }"
-          :key="k"
-          :aria-pressed="options.category === k"
-          @click="options.category = k"
-        >
-          {{ label }}
-        </button>
-      </div>
-      <small v-if="s.defaults.indoorFirst" class="rain">{{
-        s.defaults.forecast
-      }}</small>
-      <form @submit.prevent="create">
-        <Options v-if="open" hide-taste v-model="options" /><button
-          class="primary full"
-          :disabled="busy"
-        >
-          {{ busy ? "불러오는 중…" : "⚡ 오늘 퇴근길 코스 추천받기" }}
-        </button>
-      </form>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-    </section>
-    <RouterLink class="card shortcut" to="/chat"
-      ><span class="shortcut-icon">🤖</span>
-      <div>
-        <h2>AI 주말 코스 추천받기</h2>
-        <p>주말 나들이 코스 AI 추천</p>
-        <em>바로가기 →</em>
-      </div></RouterLink
-    >
-    <RouterLink class="card shortcut" to="/records"
-      ><span class="shortcut-icon">📊</span>
-      <div>
-        <h2>월간 충전 기록 조회</h2>
-        <p>
-          {{
-            stats.month?.visits
-              ? "이번 달 평균 충전량 +" +
-                stats.month.averageCharge +
-                "% · " +
-                stats.month.visits +
-                "회"
-              : "이번 달 충전 기록을 확인하세요."
-          }}
-        </p>
-        <em>기록 보기 →</em>
-      </div></RouterLink
-    >
-  </div>
-  <section class="featured">
-    <div class="listbar">
-      <h2>오늘 퇴근길 직장인 추천 충전소 ☕</h2>
-      <RouterLink class="text-btn" to="/explore">충전소 둘러보기 →</RouterLink>
-    </div>
-    <button
-      v-if="sample"
-      class="card spot"
-      @click="spot = !spot"
-      :aria-expanded="spot"
-    >
-      <img
-        :src="
-          sample?.source === 'DEMO'
-            ? '/images/bookshop.webp'
-            : '/images/' + (sample?.category || 'CAFE').toLowerCase() + '.webp'
-        "
-        alt="장소 유형 예시 이미지"
+  <div class="mindtrip-shell" :class="'mobile-' + mobileView">
+    <!-- 우측 풀-블리드 인터랙티브 지도 -->
+    <div class="mindtrip-map-layer">
+      <ExploreMap
+        :places="filteredPlaces"
+        :hovered-place-id="hoveredPlaceId"
+        :selected-place-id="selectedPlace?.placeId ?? null"
+        :commute="commute"
+        :active-plan="activePlan"
+        @select-place="selectPlace"
+        @hover-place="(id) => (hoveredPlaceId = id)"
       />
-      <div>
-        <h3>{{ sample?.name || "독립 서점 & 북카페 쉼표" }}</h3>
-        <p>
-          {{ sample?.region || "강남역" }} ·
-          {{
-            sample?.source === "KOPIS"
-              ? "KOPIS 공연"
-              : sample?.source === "TOUR"
-                ? "한국관광공사"
-                : sample?.source === "KAKAO"
-                  ? "카카오 로컬"
-                  : sample?.source === "DEMO"
-                    ? "조용한 휴식 · 북카페"
-                    : "관람 회차"
-          }}
-        </p>
-        <small v-if="stats.place?.reviews" class="score"
-          >★ {{ stats.place.rating }} · 공개 코스 평가
-          {{ stats.place.reviews }}건</small
-        ><small class="score" v-else>첫 평가를 기다리고 있어요</small>
-        <span class="tag">{{
-          sample?.source === "DEMO"
-            ? "퇴근 후 혼자 쉬기 좋아요"
-            : "수집한 장소 정보"
-        }}</span>
-      </div>
-      <b class="arrow">⌄</b>
-    </button>
-    <p v-if="!sample && s.catalog.live" class="card">
-      수집한 장소를 준비하고 있습니다. 충전소 둘러보기에서 수집 상태를
-      확인하세요.
-    </p>
-    <div v-if="spot && sample" class="card spot-details">
-      <b>{{ sample?.description || "책과 커피를 함께 즐기는 공간" }}</b>
-      <p>
-        예상 체류 {{ sample?.stayMin || 45 }}분 · 예상 비용
-        {{
-          sample.cost < 0 ? "확인 필요" : sample.cost.toLocaleString() + "원"
-        }}
-      </p>
+
+      <!-- 지도 위 선택된 장소 플로팅 프리뷰 카드 -->
+      <Transition name="toast-slide">
+        <div v-if="selectedPlace" class="map-place-popover card">
+          <button
+            type="button"
+            class="map-popover-close"
+            aria-label="닫기"
+            @click="selectedPlace = null"
+          >
+            <X :size="15" :stroke-width="2" />
+          </button>
+          <img
+            :src="placeImage(selectedPlace)"
+            :alt="selectedPlace.name"
+            class="map-popover-thumb"
+          />
+          <div class="map-popover-body">
+            <span class="map-popover-cat">
+              {{ categoryLabels[selectedPlace.foodType || selectedPlace.category] || "충전 스팟" }}
+              · {{ areaName(selectedPlace.areaCode) }}
+            </span>
+            <h3>{{ selectedPlace.name }}</h3>
+            <p class="map-popover-meta">
+              <Clock :size="12" :stroke-width="2" aria-hidden="true" />
+              <span>예상 체류 약 {{ selectedPlace.expectedStayMin }}분</span>
+            </p>
+            <div class="map-popover-actions">
+              <button
+                type="button"
+                class="primary map-popover-cta"
+                @click="sendPlaceToChat(selectedPlace)"
+              >
+                <Sparkles :size="13" :stroke-width="2" />
+                <span>이 장소로 코스 짜기</span>
+              </button>
+              <a
+                class="outline map-popover-map"
+                target="_blank"
+                rel="noopener"
+                :href="
+                  'https://map.kakao.com/link/to/' +
+                  encodeURIComponent(selectedPlace.name) +
+                  ',' +
+                  selectedPlace.latitude +
+                  ',' +
+                  selectedPlace.longitude
+                "
+              >
+                길찾기 ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      </Transition>
     </div>
-    <p class="note">
-      장소 이미지 예시 · 실제 연동 출처와 이동시간 기준은 코스 상세에서
-      확인하세요.
-    </p>
-  </section>
+
+    <!-- 좌측 플로팅 화이트 탐색 & 퇴근 추천 패널 -->
+    <section class="mindtrip-panel" aria-label="퇴근길 탐색 및 코스 추천">
+      <div class="mt-panel-header">
+        <!-- 상단 지역/동선 타이틀 (Mindtrip 'Seoul ⌄' 스타일) -->
+        <div class="mt-location-row">
+          <RouterLink to="/commute" class="mt-location-title">
+            <template v-if="commute">
+              <span
+                class="line-dot"
+                :style="{ backgroundColor: lineColor(commute.workStation.lineName) }"
+              ></span>
+              <span>{{ shortStation(commute.workStation.name) }}</span>
+              <ArrowRight :size="16" :stroke-width="2.2" class="mt-loc-arrow" />
+              <span
+                class="line-dot"
+                :style="{ backgroundColor: lineColor(commute.homeStation.lineName) }"
+              ></span>
+              <span>{{ shortStation(commute.homeStation.name) }}</span>
+            </template>
+            <template v-else>
+              <span>서울 퇴근길</span>
+            </template>
+            <ChevronDown :size="18" :stroke-width="2.2" class="mt-loc-caret" />
+          </RouterLink>
+
+          <span class="mt-user-greeting">
+            {{ s.user ? s.user.nickname + "님" : "게스트" }}
+          </span>
+        </div>
+
+        <!-- 빳대리 시그니처: 컴팩트 배터리 바 + 마스코트 + 원클릭 코스 추천 -->
+        <div class="mt-battery-strip">
+          <div class="mt-battery-main">
+            <img
+              class="mt-battery-mascot"
+              :src="
+                s.battery === 20
+                  ? '/images/bb_mascot/bb_zero.png'
+                  : '/images/bb_mascot/bb_basic.png'
+              "
+              alt="빳대리 마스코트"
+              width="58"
+              height="58"
+            />
+            <div class="mt-battery-content">
+              <div class="mt-battery-top">
+                <div class="mt-battery-readout">
+                  <span class="mt-battery-label">퇴근 배터리</span>
+                  <strong :style="{ color: tone.color }">{{ displayBattery }}%</strong>
+                  <span class="mt-battery-badge" :style="{ color: tone.color }">
+                    {{ tone.label }}
+                  </span>
+                </div>
+                <div class="mt-fatigue-pills" role="group" aria-label="피로도 선택">
+                  <button
+                    type="button"
+                    v-for="[n, label, key] in batteries"
+                    :key="n"
+                    :class="['mt-fatigue-btn', 'is-' + key, { active: s.battery === n }]"
+                    @click="s.battery = n"
+                  >
+                    <TossEmoji :symbol="batteryEmojis[key]" :size="14" />
+                    <span>{{ key === "high" ? "가뿐" : key === "mid" ? "지침" : "방전" }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-battery-bar-row">
+                <div class="mt-battery-track">
+                  <div
+                    class="mt-battery-fill"
+                    :style="{
+                      width: s.battery + '%',
+                      background: tone.gradient,
+                      boxShadow: tone.glow,
+                    }"
+                  ></div>
+                </div>
+                <button
+                  type="button"
+                  class="primary mt-recommend-btn"
+                  :disabled="busy"
+                  @click="create"
+                >
+                  <Sparkles :size="14" :stroke-width="2" />
+                  <span>{{ recommending ? "조합 중…" : "퇴근 코스 추천" }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Mindtrip 스타일 검색창 + 조건 필터 버튼 -->
+        <div class="mt-search-row">
+          <div class="mt-search-input">
+            <Search :size="16" :stroke-width="1.9" class="mt-search-icon" aria-hidden="true" />
+            <input
+              v-model="searchQuery"
+              type="search"
+              placeholder="장소, 동네 이름으로 검색 (예: 성수, 서점, 카페)"
+              aria-label="장소 검색"
+            />
+            <button
+              v-if="searchQuery"
+              type="button"
+              class="mt-clear-btn"
+              aria-label="검색어 지우기"
+              @click="searchQuery = ''"
+            >
+              <X :size="14" :stroke-width="2" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="mt-filter-btn"
+            :class="{ active: filterOpen }"
+            @click="filterOpen = !filterOpen"
+            :aria-expanded="filterOpen"
+          >
+            <SlidersHorizontal :size="14" :stroke-width="2" />
+            <span>조건</span>
+          </button>
+        </div>
+
+        <!-- 접히는 세부 추천 조건 -->
+        <div class="condition-accordion" :class="{ open: filterOpen }">
+          <div class="condition-accordion-inner">
+            <div class="mt-filter-drawer">
+              <div class="mt-filter-row">
+                <label v-if="commute">
+                  출발 위치
+                  <select v-model="source">
+                    <option value="commute">
+                      회사 근처 역 ({{ stationLabel(commute.workStation.name) }})
+                    </option>
+                    <option value="current">현재 위치 (GPS)</option>
+                  </select>
+                </label>
+                <Options v-model="options" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 카테고리 탭 (Mindtrip 'For you / Experiences / Restaurants' 스타일) -->
+        <nav class="mt-tabs" aria-label="탐색 카테고리">
+          <button
+            type="button"
+            v-for="tab in exploreTabs"
+            :key="tab.key"
+            :class="{ active: activeTab === tab.key }"
+            @click="activeTab = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </nav>
+      </div>
+
+      <!-- 패널 내부 독립 스크롤 콘텐츠 -->
+      <div class="mt-panel-scroll">
+        <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+        <!-- 추천 로딩 상태 -->
+        <div v-if="recommending" class="mt-section">
+          <ChargingLoader :steps="loadingSteps" :cards="2" compact />
+        </div>
+
+        <!-- 추천 퇴근 코스 결과 (지도와 실시간 동선 연동) -->
+        <div v-else-if="result" class="mt-section mt-results-section">
+          <div class="mt-section-head">
+            <div class="mt-results-title-wrap">
+              <img
+                class="mascot-badge is-sm"
+                src="/images/bb_mascot/bb_restaurant.png"
+                alt=""
+                width="38"
+                height="38"
+              />
+              <div>
+                <h2>추천 퇴근 코스</h2>
+                <p class="mt-section-sub">
+                  {{ originDisplayName }} 출발 · {{ clock(result.conditions.visitAt) }} 기준 ·
+                  <strong :style="{ color: resultTone.color }">{{ resultTone.label }} 맞춤</strong>
+                </p>
+              </div>
+            </div>
+            <div class="mt-results-actions">
+              <button type="button" class="mt-mini-btn" :disabled="busy" @click="create">
+                <RefreshCw :size="13" :stroke-width="2" :class="{ spin: busy }" />
+                <span>다시 추천</span>
+              </button>
+              <button
+                type="button"
+                class="mt-mini-btn"
+                aria-label="추천 결과 닫기"
+                @click="result = null"
+              >
+                <X :size="13" :stroke-width="2" />
+              </button>
+            </div>
+          </div>
+
+          <p v-if="!picks.length" class="note">
+            조건에 맞는 코스가 없어요. 조건을 바꿔 다시 추천받아 보세요.
+          </p>
+
+          <div v-else class="mt-course-strip">
+            <article
+              v-for="(plan, idx) in picks"
+              :key="plan.planId"
+              class="mt-course-card"
+              :class="{ active: activePlanIndex === idx }"
+              @mouseenter="activePlanIndex = idx"
+              @click="activePlanIndex = idx"
+            >
+              <div class="mt-course-top">
+                <span class="match-tag">{{ resultTone.matchTag }}</span>
+                <span class="mt-course-time">약 {{ formatDuration(plan.totalMinutes) }}</span>
+              </div>
+              <h3>{{ courseTitle(plan) }}</h3>
+              <p class="mt-course-reason">{{ courseReason(plan) }}</p>
+              <div class="mt-course-foot">
+                <span v-if="plan.estimatedHomeAt">
+                  <strong>{{ clock(plan.estimatedHomeAt) }}</strong> 귀가 예상
+                </span>
+                <RouterLink
+                  class="mt-course-detail"
+                  :to="courseLink(result.requestId, plan.planId, resultSource)"
+                  @click.stop
+                >
+                  상세 보기
+                  <ArrowRight :size="13" :stroke-width="2" />
+                </RouterLink>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <!-- Mindtrip 스타일 가로 스크롤 사진 카드 쉘프 -->
+        <div v-if="placesLoading" class="mt-section">
+          <div class="mt-shelf-skeleton">
+            <div v-for="n in 4" :key="n" class="mt-card-skeleton" aria-hidden="true">
+              <div class="mt-card-skeleton-img"></div>
+              <div class="skeleton-bar w-70"></div>
+              <div class="skeleton-bar w-50"></div>
+            </div>
+          </div>
+        </div>
+
+        <template v-else>
+          <section v-for="shelf in shelves" :key="shelf.key" class="mt-section">
+            <div class="mt-section-head">
+              <h2>{{ shelf.title }}</h2>
+              <span class="mt-section-count">{{ shelf.items.length }}곳</span>
+            </div>
+
+            <div class="mt-shelf">
+              <article
+                v-for="place in shelf.items"
+                :key="place.placeId"
+                class="shelf-card"
+                :class="{
+                  hovered: hoveredPlaceId === place.placeId,
+                  selected: selectedPlace?.placeId === place.placeId,
+                }"
+                @mouseenter="hoveredPlaceId = place.placeId"
+                @mouseleave="hoveredPlaceId = null"
+                @click="selectPlace(place)"
+              >
+                <div class="shelf-thumb-wrap">
+                  <img
+                    :src="placeImage(place)"
+                    :alt="place.name"
+                    loading="lazy"
+                    class="shelf-thumb"
+                  />
+                  <div class="shelf-card-actions">
+                    <button
+                      type="button"
+                      class="shelf-icon-btn"
+                      title="AI 코스에 담기"
+                      aria-label="AI 코스에 담기"
+                      @click.stop="sendPlaceToChat(place)"
+                    >
+                      <Plus :size="14" :stroke-width="2.4" />
+                    </button>
+                    <a
+                      class="shelf-icon-btn"
+                      title="카카오 길찾기"
+                      aria-label="카카오 길찾기"
+                      target="_blank"
+                      rel="noopener"
+                      :href="
+                        'https://map.kakao.com/link/to/' +
+                        encodeURIComponent(place.name) +
+                        ',' +
+                        place.latitude +
+                        ',' +
+                        place.longitude
+                      "
+                      @click.stop
+                    >
+                      <ArrowUpRight :size="14" :stroke-width="2.2" />
+                    </a>
+                  </div>
+                </div>
+                <div class="shelf-body">
+                  <h3>{{ place.name }}</h3>
+                  <p class="shelf-meta">
+                    <span>
+                      {{ categoryLabels[place.foodType || place.category] || "충전 스팟" }}
+                    </span>
+                    <i>·</i>
+                    <span>약 {{ place.expectedStayMin }}분</span>
+                  </p>
+                  <span class="shelf-area">
+                    <MapPin :size="11" :stroke-width="2" aria-hidden="true" />
+                    {{ areaName(place.areaCode) }}
+                  </span>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- 영화·공연 쉘프 (ALL 또는 EVENTS 탭) -->
+          <section
+            v-if="(activeTab === 'ALL' || activeTab === 'EVENTS') && groupedEvents.length"
+            class="mt-section"
+          >
+            <div class="mt-section-head">
+              <h2>오늘 퇴근 후 영화·공연</h2>
+              <RouterLink class="text-btn mt-more-link" to="/explore">
+                전체 회차
+                <ArrowRight :size="14" :stroke-width="2" />
+              </RouterLink>
+            </div>
+            <div class="mt-shelf">
+              <article v-for="ev in groupedEvents" :key="ev.key" class="shelf-card is-event">
+                <div
+                  class="event-poster mt-event-poster"
+                  :class="ev.kind === 'MOVIE' ? 'is-movie' : 'is-perf'"
+                >
+                  <span class="event-poster-kind">
+                    <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="12" />
+                    <span>{{ ev.kind === "MOVIE" ? "영화" : "공연" }}</span>
+                  </span>
+                  <div class="event-poster-art" aria-hidden="true">
+                    <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="32" />
+                  </div>
+                </div>
+                <div class="shelf-body">
+                  <h3>{{ ev.title }}</h3>
+                  <p class="shelf-meta">{{ ev.venueName }}</p>
+                  <div class="event-times mt-event-times">
+                    <template v-for="sess in ev.times" :key="sess.sessionId">
+                      <a
+                        v-if="sess.bookingUrl"
+                        class="time-chip"
+                        :href="sess.bookingUrl"
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {{ clock(sess.startsAt) }}
+                      </a>
+                      <RouterLink v-else class="time-chip" to="/explore">
+                        {{ clock(sess.startsAt) }}
+                      </RouterLink>
+                    </template>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <div
+            v-if="!shelves.length && !groupedEvents.length"
+            class="mt-empty-state"
+          >
+            <p>조건에 맞는 장소가 없어요. 검색어나 카테고리를 변경해 보세요.</p>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <!-- 모바일 지도/목록 전환 플로팅 버튼 -->
+    <button
+      type="button"
+      class="mobile-map-toggle"
+      @click="mobileView = mobileView === 'list' ? 'map' : 'list'"
+    >
+      <MapIcon v-if="mobileView === 'list'" :size="16" :stroke-width="2" />
+      <ListIcon v-else :size="16" :stroke-width="2" />
+      <span>{{ mobileView === "list" ? "지도로 보기" : "목록으로 보기" }}</span>
+    </button>
+  </div>
 </template>
