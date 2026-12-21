@@ -11,7 +11,6 @@ import {
 } from "./store";
 import ChatCourse from "./ChatCourse.vue";
 import RouteMap from "./RouteMap.vue";
-import TossEmoji from "./TossEmoji.vue";
 import ChargingLoader from "./ChargingLoader.vue";
 import {
   Sparkles,
@@ -31,6 +30,14 @@ import {
   PanelLeftOpen,
   BookmarkCheck,
   BookmarkPlus,
+  RefreshCw,
+  Utensils,
+  Coffee,
+  Palette,
+  Trees,
+  ShoppingBag,
+  Compass,
+  Home as HomeIcon,
 } from "lucide-vue-next";
 
 const s = useApp(),
@@ -154,28 +161,28 @@ const welcomeCards = computed(() =>
   isAfterWorkMode.value
     ? [
         {
-          emoji: "🔄",
+          icon: RefreshCw,
           tone: "emerald",
           title: "두 번째 장소 교체하기",
           desc: "동선은 유지하고 다른 분위기의 장소로 변경",
           prompt: "두 번째 장소를 다른 곳으로 바꿔줘",
         },
         {
-          emoji: "📍",
+          icon: MapPin,
           tone: "sky",
           title: "한 곳만 가볍게 들르기",
           desc: "피곤한 날 이동을 최소화한 1곳 집중 코스",
           prompt: "한 곳만 가볍게 들르는 코스로 줄여줘",
         },
         {
-          emoji: "🍽️",
+          icon: Utensils,
           tone: "amber",
           title: "첫 번째 장소 식당으로 변경",
           desc: "퇴근 후 든든하게 저녁부터 해결하는 동선",
           prompt: "첫 번째 장소를 근처 맛집 식당으로 바꿔줘",
         },
         {
-          emoji: "☕",
+          icon: Coffee,
           tone: "violet",
           title: "조용한 카페 추가하기",
           desc: "식사 후 여유롭게 쉬어갈 카페 스텝 추가",
@@ -184,28 +191,28 @@ const welcomeCards = computed(() =>
       ]
     : [
         {
-          emoji: "🎨",
+          icon: Palette,
           tone: "violet",
           title: "토요일 성수 전시·카페",
           desc: "감성 전시 보고 여유로운 커피 타임",
           prompt: "토요일 성수에서 감성 전시 보고 여유로운 카페 코스 추천해줘",
         },
         {
-          emoji: "🌿",
+          icon: Trees,
           tone: "emerald",
           title: "일요일 강남 가벼운 산책",
           desc: "걷기 좋은 공원과 브런치",
           prompt: "일요일 강남에서 걷기 좋은 공원 산책과 브런치 코스 짜줘",
         },
         {
-          emoji: "🛍️",
+          icon: ShoppingBag,
           tone: "sky",
           title: "반나절 쇼핑·맛집 몰링",
           desc: "트렌디한 백화점·쇼핑과 맛집 4시간 코스",
           prompt: "토요일 강남에서 반나절 쇼핑이랑 맛집 4시간 코스 짜줘",
         },
         {
-          emoji: "🍜",
+          icon: Compass,
           tone: "amber",
           title: "혼자만의 미식 충전",
           desc: "웨이팅 적은 로컬 맛집 투어",
@@ -515,12 +522,15 @@ function send() {
               </span>
               <span class="history-item-meta">
                 <small v-if="c.updatedAt">{{ age(c.updatedAt) }}</small>
-                <span class="history-badge">
+                <span
+                  class="history-badge"
+                  :class="c.contextType === 'AFTER_WORK' ? 'is-work' : 'is-weekend'"
+                >
                   {{
                     stepCounts[c.requestId]
                       ? stepCounts[c.requestId] + "곳"
                       : c.contextType === "WEEKEND"
-                        ? "주말 코스"
+                        ? "주말"
                         : "퇴근길"
                   }}
                 </span>
@@ -558,8 +568,13 @@ function send() {
           <span class="icon-squircle is-sm icon-circle--emerald" aria-hidden="true">
             <Sparkles :size="17" :stroke-width="1.9" />
           </span>
-          <div>
-            <h2>{{ isAfterWorkMode ? "AI 채팅 · 퇴근 코스 수정" : "AI 채팅" }}</h2>
+          <div class="cw-chat-head-title">
+            <div class="cw-chat-title-row">
+              <h2>AI 채팅</h2>
+              <span class="cw-mode-pill" :class="isAfterWorkMode ? 'is-work' : 'is-new'">
+                {{ isAfterWorkMode ? "퇴근 코스 수정" : "새 코스 플래닝" }}
+              </span>
+            </div>
             <p>
               {{
                 isAfterWorkMode
@@ -612,7 +627,7 @@ function send() {
                 :class="'icon-circle--' + card.tone"
                 aria-hidden="true"
               >
-                <TossEmoji :symbol="card.emoji" :size="18" />
+                <component :is="card.icon" :size="16" :stroke-width="2" />
               </span>
               <span class="prompt-card-text">
                 <strong>{{ card.title }}</strong>
@@ -793,30 +808,24 @@ function send() {
         <img
           src="/images/bb_mascot/bb_map.png"
           alt="빳대리 동선 보드"
-          width="86"
-          height="86"
+          width="80"
+          height="80"
           class="cw-empty-mascot"
         />
         <h3>실시간 코스 보드</h3>
         <p>
-          왼쪽에서 원하는 동네와 분위기를 말씀하시면,<br />
-          이곳에 <strong>사진 시간표</strong>와 <strong>실제 동선 지도</strong>가 바로 그려집니다.
+          왼쪽에서 원하는 동네와 분위기를 말씀하시면<br />
+          <strong>시간표</strong>와 <strong>실제 동선 지도</strong>가 여기에 바로 그려집니다.
         </p>
-        <div class="cw-empty-preview-steps">
-          <div class="cw-preview-step">
-            <span class="cw-preview-num">1</span>
-            <div>
-              <strong>장소별 사진 & 체류 시간표</strong>
-              <small>이동 시간과 방문 순서를 한눈에 정리</small>
-            </div>
-          </div>
-          <div class="cw-preview-step">
-            <span class="cw-preview-num">2</span>
-            <div>
-              <strong>지도 보기 원클릭 전환</strong>
-              <small>추천된 스팟 위치를 지도에서 바로 확인</small>
-            </div>
-          </div>
+        <div class="cw-empty-pills">
+          <span class="cw-empty-pill">
+            <LayoutList :size="13" :stroke-width="2" aria-hidden="true" />
+            장소별 사진 · 체류 시간표
+          </span>
+          <span class="cw-empty-pill">
+            <MapIcon :size="13" :stroke-width="2" aria-hidden="true" />
+            원클릭 지도 전환
+          </span>
         </div>
       </div>
 
@@ -824,7 +833,7 @@ function send() {
       <div v-else-if="rightTab === 'board'" class="cw-board-scroll">
         <div class="cw-board-summary">
           <div class="cw-board-summary-top">
-            <span class="cw-board-eyebrow">빳대리 실시간 코스안</span>
+            <span class="cw-board-pill">실시간 코스안</span>
             <span class="cw-board-duration">
               <Clock :size="12" :stroke-width="2.2" />
               약 {{ formatDuration(activePlan.totalMinutes) }} · {{ activePlan.steps?.length || 0 }}곳
@@ -863,7 +872,10 @@ function send() {
               <div class="cw-step-body">
                 <div class="cw-step-time">
                   <span>{{ clock(step.arriveAt) }} – {{ clock(step.leaveAt) }}</span>
-                  <small>{{ stayMinutes(step) }}분 체류</small>
+                  <span v-if="step.eventSession" class="cw-event-time-badge">
+                    {{ step.eventSession.kind === "MOVIE" ? "영화" : "공연" }} {{ clock(step.eventSession.startsAt) }}
+                  </span>
+                  <small v-else>{{ stayMinutes(step) }}분 체류</small>
                 </div>
                 <h4>{{ step.name }}</h4>
                 <p v-if="step.recommendationReason">{{ step.recommendationReason }}</p>
@@ -885,6 +897,26 @@ function send() {
                 </a>
               </div>
             </article>
+          </li>
+
+          <li v-if="activePlan.estimatedHomeAt" class="cw-board-item">
+            <div class="cw-board-connector">
+              <span class="cw-connector-line"></span>
+              <span class="cw-connector-chip">
+                <HomeIcon :size="11" :stroke-width="2.1" />
+                귀가 이동 약 {{ activePlan.returnTravelMinutes ?? 0 }}분
+              </span>
+              <span class="cw-connector-line"></span>
+            </div>
+            <div class="cw-board-home-card">
+              <span class="cw-board-home-icon" aria-hidden="true">
+                <HomeIcon :size="14" :stroke-width="2.2" />
+              </span>
+              <div>
+                <strong>{{ clock(activePlan.estimatedHomeAt) }} 귀가 예상</strong>
+                <small>오늘의 충전 코스를 마치고 집으로 돌아가는 동선이에요</small>
+              </div>
+            </div>
           </li>
         </ol>
       </div>
