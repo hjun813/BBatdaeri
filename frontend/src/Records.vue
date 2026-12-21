@@ -64,8 +64,8 @@ function toSeoulYmd(iso) {
 function itemDate(p) {
   const log = logsByRequest.value.get(p.requestId);
   if (log?.visitDate) return log.visitDate;
-  const d = details.value[p.requestId];
-  if (d?.conditions?.visitAt) return toSeoulYmd(d.conditions.visitAt);
+  const visitAt = recordConditions(p)?.visitAt;
+  if (visitAt) return toSeoulYmd(visitAt);
   return toSeoulYmd(p.createdAt);
 }
 
@@ -136,8 +136,8 @@ const average = computed(() => {
 });
 
 function formatVisitStamp(p) {
-  const d = details.value[p.requestId];
-  const iso = d?.conditions?.visitAt || p.createdAt;
+  const visitAt = recordConditions(p)?.visitAt;
+  const iso = visitAt || p.createdAt;
   if (!iso) return "";
   const dt = new Date(iso);
   const parts = new Intl.DateTimeFormat("ko-KR", {
@@ -149,16 +149,24 @@ function formatVisitStamp(p) {
   const mm = parts.find((x) => x.type === "month")?.value ?? "";
   const dd = parts.find((x) => x.type === "day")?.value ?? "";
   const wd = parts.find((x) => x.type === "weekday")?.value ?? "";
-  const time = d?.conditions?.visitAt ? " " + clock(d.conditions.visitAt) : "";
+  const time = visitAt ? " " + clock(visitAt) : "";
   return `${mm}.${dd}(${wd})${time}`;
 }
 
-function cardTitle(p) {
+function recordConditions(p) {
   const d = details.value[p.requestId];
-  const plan = d?.confirmedPlan ?? d?.latestPlan;
+  return d?.savedDraft?.conditions ?? d?.conditions;
+}
+
+function recordPlan(p) {
+  const d = details.value[p.requestId];
+  return d?.confirmedPlan ?? d?.savedDraft?.plan ?? d?.latestPlan;
+}
+
+function cardTitle(p) {
+  const plan = recordPlan(p);
   const steps = plan?.steps ?? [];
-  if (steps.length === 1) return steps[0].name;
-  if (steps.length > 1) return `${steps[0].name} 외 ${steps.length - 1}곳`;
+  if (steps.length) return steps.map((step) => step.name).join(" → ");
   const logSummary = logsByRequest.value.get(p.requestId)?.summary;
   if (logSummary) return logSummary;
   if (plan?.summary) return plan.summary;
@@ -173,13 +181,12 @@ function cardTitle(p) {
 }
 
 function cardMeta(p) {
-  const d = details.value[p.requestId];
-  const plan = d?.confirmedPlan ?? d?.latestPlan;
+  const plan = recordPlan(p);
   const parts = [];
   if (plan?.totalMinutes) {
     parts.push(`약 ${formatDuration(plan.totalMinutes)}`);
   }
-  const fatigue = d?.conditions?.fatigueLevel;
+  const fatigue = recordConditions(p)?.fatigueLevel;
   if (fatigue && batteryByFatigue[fatigue]) {
     parts.push(`${batteryTone(batteryByFatigue[fatigue]).label} 모드`);
   }
@@ -187,11 +194,6 @@ function cardMeta(p) {
     parts.push(p.contextType === "WEEKEND" ? "AI 주말 코스" : "퇴근길 코스");
   }
   return parts.join(" · ");
-}
-
-function cardPlanId(p) {
-  const d = details.value[p.requestId];
-  return d?.latestPlan?.planId ?? p.planId ?? null;
 }
 
 function cardFeedback(p) {
@@ -203,18 +205,19 @@ function cardFeedback(p) {
 }
 
 async function enrichDetails(list) {
-  const targets = list.slice(0, 20).filter((item) => !details.value[item.requestId]);
-  if (!targets.length) return;
-  const settled = await Promise.allSettled(
-    targets.map((item) => s.api(planPath(item.requestId))),
-  );
-  const next = { ...details.value };
-  settled.forEach((res, idx) => {
-    if (res.status === "fulfilled" && res.value) {
-      next[targets[idx].requestId] = res.value;
-    }
-  });
-  details.value = next;
+  const batchSize = 20;
+  for (let offset = 0; offset < list.length; offset += batchSize) {
+    const targets = list.slice(offset, offset + batchSize)
+      .filter((item) => !details.value[item.requestId]);
+    const settled = await Promise.allSettled(
+      targets.map((item) => s.api(planPath(item.requestId))),
+    );
+    settled.forEach((res, idx) => {
+      if (res.status === "fulfilled" && res.value) {
+        details.value[targets[idx].requestId] = res.value;
+      }
+    });
+  }
 }
 
 async function load() {
@@ -225,6 +228,7 @@ async function load() {
   ]);
   const dedup = new Map();
   for (const item of [...drafts, ...list]) {
+    if (item.state === "DRAFT" && item.draftRegistered !== true) continue;
     dedup.set(item.requestId, item);
   }
   const sorted = Array.from(dedup.values()).sort(
@@ -249,7 +253,7 @@ function move(delta) {
 }
 
 async function quickConfirm(p) {
-  const planId = cardPlanId(p);
+  const planId = p.planId;
   if (!planId || actionBusyId.value) return;
   actionBusyId.value = p.requestId;
   try {
@@ -460,7 +464,7 @@ async function confirmDelete() {
           <!-- 하단 액션 -->
           <div class="record-card-actions">
             <button
-              v-if="p.state === 'DRAFT' && cardPlanId(p)"
+              v-if="p.state === 'DRAFT' && p.contextType === 'AFTER_WORK' && p.planId"
               type="button"
               class="record-confirm-btn"
               :disabled="actionBusyId === p.requestId"

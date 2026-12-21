@@ -30,7 +30,10 @@
 | GET | `/plan-requests` | 선택 `state`, `cursor`, `limit` | 200 · 내 일정 `items`, `nextCursor`. 기본은 확정·완료 일정 |
 | GET | `/plan-requests/{requestId}` | 본인 추천 요청 ID | 200 · 최근 추천, 확정 버전, 완료 상태와 피드백 |
 | PATCH | `/plan-requests/{requestId}` | 확정 전 퇴근 요청의 변경 조건과 계산에 필요한 좌표 | 200 · 갱신된 조건과 새 추천 버전 또는 후보 없음 결과 |
-| DELETE | `/plan-requests/{requestId}` | 확정 전인 본인 요청 ID | 204 · 초안 삭제 |
+| DELETE | `/plan-requests/{requestId}` | 본인 요청 ID와 현재 상태 `expectedState` (`DRAFT` 기본값, `CONFIRMED`, `COMPLETED`) | 204 · 일정 삭제 |
+| PUT | `/plan-requests/{requestId}/draft` | 등록할 추천 버전 `planId` | 204 · 선택한 버전을 월간 충전 기록의 초안으로 저장 |
+
+`GET /plan-requests?state=DRAFT`는 월간 충전 기록에 등록한 초안만 반환한다. 목록의 `draftRegistered`로 등록 여부를 확인할 수 있다. 등록 전에도 추천 요청의 상세와 버전은 조회할 수 있다. 상세 응답의 `savedDraft`에는 등록한 코스와 해당 버전의 추천 조건을 담는다.
 
 - **퇴근 ****`AFTER_WORK`** — `fatigueLevel`과 출발 좌표 `origin`이 필수다. 귀가 좌표 `returnTo`, 방문 시각 `visitAt`, `transport`, 시간 상한 `availableMinutes`, 예산 `budgetLimitKrw`를 선택으로 받는다. 피로도는 `LOW`, `MEDIUM`, `HIGH`이며 `HIGH`가 가장 피로하다. 시각 생략 시 서버의 현재 시각을 사용한다. 귀가 좌표가 있으면 추가 이동시간과 예상 귀가 시각을 계산한다.
 - **주말 ****`WEEKEND`** — 요청을 만들고 발급된 ID로 채팅을 시작한다. 지역과 방문 시각은 채팅에서 받는다.
@@ -44,7 +47,9 @@
 | --- | --- | --- | --- |
 | POST | `/messages` | `text`. 퇴근 수정 시 `basePlanId`, `origin`, 필요 시 `returnTo` | 200 · `requestId`, `outcome`, `answer`, `missingFields`, `plan` |
 | PUT | `/confirmation` | 선택한 `planId`, 현재 확정 버전 `expectedPlanId`(최초는 `null`) | 200 · `state`와 `confirmation`. 완료 후에는 변경 불가 |
+| DELETE | `/confirmation` | 현재 확정 버전 `expectedPlanId` 쿼리 파라미터 | 204 · 확정을 취소하고 초안으로 복귀. 완료한 일정은 409 |
 | PUT | `/completion` | 현재 확정된 `planId` | 200 · `COMPLETED`와 `confirmation`. 서버가 완료 시각 기록 |
+| DELETE | `/completion` | 현재 완료 시각 `expectedCompletedAt` 쿼리 파라미터 | 204 · 확정 상태로 복귀. 같은 확정 버전을 다시 완료하면 저장된 후기가 표시됨 |
 
 채팅은 정보가 부족하면 `NEEDS_INPUT`, 일정 생성 시 `PLAN_READY`, 유효 후보가 없으면 `NO_MATCH`를 반환한다. 조건 수정 결과는 새 일정 버전으로 저장하고, 사용자 확정 전까지 기존 확정이 유지된다. `confirmation`은 `planId`, `confirmedAt`, `completedAt`을 반환한다. 주말 MVP 범위는 채팅 추천까지다.
 

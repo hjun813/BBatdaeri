@@ -11,7 +11,8 @@ import java.util.Set;
 @Mapper
 public interface PlanMapper {
     String OWNED_REQUEST = """
-            SELECT r.request_id, r.context_type, r.outcome, r.constraints_json, r.created_at
+            SELECT r.request_id, r.context_type, r.outcome, r.constraints_json, r.created_at,
+                   r.draft_plan_id, r.draft_registered_at
             FROM plan_requests r JOIN planner_sessions s ON s.session_id = r.session_id
             WHERE r.request_id = #{id} AND s.user_id = #{userId} AND r.deleted_at IS NULL
             """;
@@ -28,12 +29,13 @@ public interface PlanMapper {
 
     @Select("""
             <script>
-            SELECT r.request_id, r.context_type, r.outcome, r.constraints_json, r.created_at
+            SELECT r.request_id, r.context_type, r.outcome, r.constraints_json, r.created_at,
+                   r.draft_plan_id, r.draft_registered_at
             FROM plan_requests r JOIN planner_sessions s ON s.session_id = r.session_id
             LEFT JOIN plan_confirmations c ON c.request_id = r.request_id
             WHERE s.user_id = #{userId} AND r.deleted_at IS NULL
             <choose>
-                <when test="state == 'DRAFT'"> AND c.request_id IS NULL </when>
+                <when test="state == 'DRAFT'"> AND c.request_id IS NULL AND r.draft_registered_at IS NOT NULL </when>
                 <when test="state == 'CONFIRMED'"> AND c.request_id IS NOT NULL AND c.completed_at IS NULL </when>
                 <when test="state == 'COMPLETED'"> AND c.completed_at IS NOT NULL </when>
                 <otherwise> AND c.request_id IS NOT NULL </otherwise>
@@ -66,7 +68,14 @@ public interface PlanMapper {
                        @Param("targetAt") LocalDateTime targetAt, @Param("json") String json, @Param("outcome") Outcome outcome);
 
     @Update("UPDATE plan_requests SET deleted_at = UTC_TIMESTAMP(6) WHERE request_id = #{id}")
-    void deleteDraft(String id);
+    void deleteRequest(String id);
+
+    @Update("""
+            UPDATE plan_requests SET draft_plan_id = #{planId},
+                draft_registered_at = COALESCE(draft_registered_at, UTC_TIMESTAMP(6))
+            WHERE request_id = #{id}
+            """)
+    void registerDraft(@Param("id") String id, @Param("planId") String planId);
 
     @Select(PLAN_FIELDS + " ORDER BY created_at DESC, plan_id DESC LIMIT 1")
     PlanRow latestPlan(String requestId);
@@ -127,8 +136,14 @@ public interface PlanMapper {
             """)
     void changeConfirmation(@Param("id") String id, @Param("planId") String planId);
 
+    @Delete("DELETE FROM plan_confirmations WHERE request_id = #{id}")
+    void deleteConfirmation(String id);
+
     @Update("UPDATE plan_confirmations SET completed_at = UTC_TIMESTAMP(6) WHERE request_id = #{id} AND completed_at IS NULL")
     void complete(String id);
+
+    @Update("UPDATE plan_confirmations SET completed_at = NULL WHERE request_id = #{id}")
+    void cancelCompletion(String id);
 
     @Select("""
             SELECT st.place_id

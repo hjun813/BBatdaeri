@@ -156,7 +156,7 @@ async function load(planId) {
   ) {
     await selectVersion(planId);
   } else {
-    selected.value = updated.confirmedPlan ?? updated.latestPlan;
+    selected.value = updated.confirmedPlan ?? updated.savedDraft?.plan ?? updated.latestPlan;
   }
 }
 
@@ -224,6 +224,15 @@ function swap(stepNo) {
   });
 }
 
+function registerDraft() {
+  const planId = selected.value.planId;
+  run(async () => {
+    await s.api(base + "/draft", "PUT", { planId });
+    await load();
+    s.notify("월간 충전 기록에 초안을 저장했습니다.");
+  });
+}
+
 function confirmPlan() {
   run(async () => {
     await s.api(base + "/confirmation", "PUT", {
@@ -245,6 +254,18 @@ function complete() {
   });
 }
 
+function cancelCompletion() {
+  if (!window.confirm("이용 완료를 취소하고 확정 일정으로 되돌릴까요?")) return;
+  const query = new URLSearchParams({
+    expectedCompletedAt: detail.value.confirmation.completedAt,
+  });
+  run(async () => {
+    await s.api(base + "/completion?" + query, "DELETE");
+    await load();
+    s.notify("이용 완료를 취소했습니다.");
+  });
+}
+
 function saveReview() {
   run(async () => {
     await s.api(base + "/feedback", detail.value.feedback ? "PATCH" : "PUT", {
@@ -263,12 +284,29 @@ function removeReview() {
   });
 }
 
-function remove() {
-  if (!window.confirm("이 추천 초안을 삭제할까요?")) return;
+function cancelConfirmation() {
+  if (!window.confirm("확정을 취소하고 이 일정을 초안으로 되돌릴까요?")) return;
+  const planId = detail.value.confirmation.planId;
   run(async () => {
-    await s.api(base, "DELETE");
+    const query = new URLSearchParams({ expectedPlanId: planId });
+    await s.api(base + "/confirmation?" + query, "DELETE");
+    await load(planId);
+    s.notify("일정을 초안으로 되돌렸습니다.");
+  });
+}
+
+function remove() {
+  const state = detail.value.state;
+  const label = state === "DRAFT"
+    ? (detail.value.savedDraft ? "초안" : "추천 코스")
+    : state === "CONFIRMED" ? "확정 일정" : "완료 기록";
+  const reviewNotice = detail.value.feedback ? " 저장한 후기도 함께 삭제돼요." : "";
+  if (!window.confirm(`이 ${label}을 삭제할까요?${reviewNotice}`)) return;
+  run(async () => {
+    const query = new URLSearchParams({ expectedState: state });
+    await s.api(base + "?" + query, "DELETE");
     await router.replace("/records");
-    s.notify("초안을 삭제했습니다.");
+    s.notify("삭제했습니다.");
   });
 }
 
@@ -316,7 +354,7 @@ onMounted(() =>
     <div class="titlebar">
       <div>
         <span class="eyebrow">
-          {{ s.user?.nickname }}님의 일정 · {{ states[detail.state] }}
+          {{ s.user?.nickname }}님의 일정 · {{ detail.state === "DRAFT" && !detail.savedDraft ? "추천 코스" : states[detail.state] }}
         </span>
         <h1>
           {{ selected?.summary ?? (afterWork ? "퇴근길 충전 코스" : "주말 코스") }}
@@ -584,6 +622,15 @@ onMounted(() =>
         </section>
 
         <button
+          v-if="detail.state === 'DRAFT' && selected.planId !== detail.savedDraft?.plan.planId"
+          type="button"
+          class="primary full draft-register-btn"
+          :disabled="busy"
+          @click="registerDraft"
+        >
+          {{ detail.savedDraft ? "이 코스로 초안 변경" : "초안으로 등록" }}
+        </button>
+        <button
           type="button"
           v-if="canRevise && selected.planId !== detail.confirmation?.planId"
           class="primary full"
@@ -646,14 +693,32 @@ onMounted(() =>
       </button>
     </form>
 
-    <div v-if="detail.state === 'DRAFT'" class="foot-actions">
+    <div class="foot-actions">
+      <button
+        v-if="detail.state === 'CONFIRMED'"
+        type="button"
+        class="text-btn"
+        @click="cancelConfirmation"
+        :disabled="busy"
+      >
+        초안으로 되돌리기
+      </button>
+      <button
+        v-else-if="detail.state === 'COMPLETED'"
+        type="button"
+        class="text-btn"
+        @click="cancelCompletion"
+        :disabled="busy"
+      >
+        이용 완료 취소
+      </button>
       <button
         type="button"
         class="text-btn danger"
         @click="remove"
         :disabled="busy"
       >
-        초안 삭제
+        {{ detail.state === "DRAFT" ? (detail.savedDraft ? "초안 삭제" : "추천 삭제") : detail.state === "COMPLETED" ? "완료 기록 삭제" : "일정 삭제" }}
       </button>
     </div>
   </template>

@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.UUID;
 
@@ -50,12 +51,95 @@ class MvpMySqlIntegrationTest {
 
         String path = PLANS + "/" + result.path("requestId").asText();
         String selected = options.get(1).path("planId").asText();
+        mvc.perform(get(PLANS).param("state", "DRAFT").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        // V13 populated the plan pointer for older recommendations without a registration action.
+        database.update("UPDATE plan_requests SET draft_plan_id = ? WHERE request_id = ?",
+                options.get(0).path("planId").asText(), result.path("requestId").asText());
+        mvc.perform(get(PLANS).param("state", "DRAFT").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get(path).header("Authorization", bearer(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.savedDraft").isEmpty());
+        String draft = "{\"planId\":\"" + selected + "\"}";
+        send(put(path + "/draft"), signupAndLogin(), draft, null, 404);
+        send(put(path + "/draft"), owner, "{\"planId\":\"foreign-plan\"}", null, 404);
+        send(put(path + "/draft"), owner, draft, null, 204);
+        send(put(path + "/draft"), owner, draft, null, 204);
+        mvc.perform(get(PLANS).param("state", "DRAFT").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].draftRegistered").value(true))
+                .andExpect(jsonPath("$.items[0].planId").value(selected));
+        mvc.perform(get(path).header("Authorization", bearer(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.savedDraft.plan.planId").value(selected))
+                .andExpect(jsonPath("$.savedDraft.conditions.visitAt").exists());
         JsonNode confirmation = read(send(put(path + "/confirmation"), owner,
                 "{\"planId\":\"" + selected + "\",\"expectedPlanId\":null}", null, 200));
         assertEquals(selected, confirmation.at("/confirmation/planId").asText());
+        send(put(path + "/draft"), owner, draft, null, 409);
         mvc.perform(get(path).header("Authorization", bearer(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.confirmedPlan.planId").value(selected));
+    }
+
+    @Test
+    void revertsAndDeletesConfirmedOrCompletedSchedules() throws Exception {
+        Session owner = signupAndLogin();
+        Session outsider = signupAndLogin();
+        JsonNode created = read(send(post(PLANS), owner, CREATE, "cancel", 201));
+        String requestId = created.path("requestId").asText();
+        String path = PLANS + "/" + requestId;
+        String planId = created.at("/plan/planId").asText();
+        String confirm = "{\"planId\":\"" + planId + "\",\"expectedPlanId\":null}";
+        send(put(path + "/confirmation"), owner, confirm, null, 200);
+        send(delete(path + "/confirmation").param("expectedPlanId", planId), outsider, "", null, 404);
+        send(delete(path + "/confirmation").param("expectedPlanId", "older-version"), owner, "", null, 409);
+        send(delete(path + "/confirmation").param("expectedPlanId", planId), owner, "", null, 204);
+        send(delete(path + "/confirmation").param("expectedPlanId", planId), owner, "", null, 204);
+        mvc.perform(get(path).header("Authorization", bearer(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("DRAFT"))
+                .andExpect(jsonPath("$.latestPlan.planId").value(planId))
+                .andExpect(jsonPath("$.savedDraft.plan.planId").value(planId))
+                .andExpect(jsonPath("$.confirmation").isEmpty());
+        send(put(path + "/confirmation"), owner, confirm, null, 200);
+        send(delete(path), owner, "", null, 409);
+        send(delete(path).param("expectedState", "CONFIRMED"), outsider, "", null, 404);
+        send(delete(path).param("expectedState", "CONFIRMED"), owner, "", null, 204);
+        send(get(path), owner, "", null, 404);
+
+        JsonNode another = read(send(post(PLANS), owner, CREATE, "complete", 201));
+        String completedPath = PLANS + "/" + another.path("requestId").asText();
+        String completedPlanId = another.at("/plan/planId").asText();
+        String version = "{\"planId\":\"" + completedPlanId + "\"}";
+        send(put(completedPath + "/confirmation"), owner, version, null, 200);
+        JsonNode completed = read(send(put(completedPath + "/completion"), owner, version, null, 200));
+        String completedAt = completed.at("/confirmation/completedAt").asText();
+        String month = completedAt.substring(0, 7);
+        send(put(completedPath + "/feedback"), owner, "{\"satisfaction\":5}", null, 200);
+        String completionPath = completedPath + "/completion";
+        send(delete(completionPath).param("expectedCompletedAt", completedAt), outsider, "", null, 404);
+        String staleCompletion = OffsetDateTime.parse(completedAt).minusSeconds(1).toString();
+        send(delete(completionPath).param("expectedCompletedAt", staleCompletion), owner, "", null, 409);
+        send(delete(completionPath).param("expectedCompletedAt", completedAt), owner, "", null, 204);
+        send(delete(completionPath).param("expectedCompletedAt", completedAt), owner, "", null, 204);
+        mvc.perform(get(completedPath).header("Authorization", bearer(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("CONFIRMED"))
+                .andExpect(jsonPath("$.confirmation.planId").value(completedPlanId))
+                .andExpect(jsonPath("$.confirmation.completedAt").isEmpty())
+                .andExpect(jsonPath("$.feedback").isEmpty());
+        mvc.perform(get("/api/v1/calendar").param("month", month).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        send(put(completionPath), owner, version, null, 200);
+        mvc.perform(get(completedPath + "/feedback").header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.satisfaction").value(5));
+        send(delete(completedPath + "/confirmation").param("expectedPlanId", completedPlanId), owner, "", null, 409);
+        send(delete(completedPath).param("expectedState", "CONFIRMED"), owner, "", null, 409);
+        send(delete(completedPath).param("expectedState", "COMPLETED"), owner, "", null, 204);
+        send(get(completedPath), owner, "", null, 404);
+        send(get(completedPath + "/feedback"), owner, "", null, 404);
+        mvc.perform(get("/api/v1/calendar").param("month", month).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        mvc.perform(get(PLANS).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
     }
 
     @Test
@@ -120,6 +204,7 @@ class MvpMySqlIntegrationTest {
         String path = PLANS + "/" + id;
         String plan = initial.at("/plan/planId").asText();
         mvc.perform(get(path).header("Authorization", bearer(outsider))).andExpect(status().isNotFound());
+        send(put(path + "/draft"), owner, "{\"planId\":\"" + plan + "\"}", null, 204);
         mvc.perform(get(PLANS).param("state", "DRAFT").header("Authorization", bearer(owner)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].requestId").value(id));
 
