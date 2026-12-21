@@ -35,6 +35,8 @@ public class PlanController {
     @Operation(summary = "퇴근 코스 추천 또는 주말 채팅 시작")
     public RequestResult create(
             @AuthenticationPrincipal JwtService.Session session,
+            @Parameter(description = "퇴근 추천의 최대 코스 개수 (1~3)", example = "3")
+            @RequestParam(defaultValue = "1") int optionCount,
             @Parameter(description = "동일 작업을 재전송할 때는 같은 키를 사용합니다.", example = "swagger-recommend-1")
             @RequestHeader("Idempotency-Key") String key,
             @io.swagger.v3.oas.annotations.parameters.RequestBody(content = @Content(
@@ -66,7 +68,7 @@ public class PlanController {
                             """)
             }))
             @RequestBody RequestInput input) {
-        return plans.create(session, key, input);
+        return plans.create(session, key, input, optionCount);
     }
 
     @PostMapping("/walking-preview")

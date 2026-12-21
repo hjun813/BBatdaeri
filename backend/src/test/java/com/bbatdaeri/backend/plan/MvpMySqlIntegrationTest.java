@@ -38,6 +38,26 @@ class MvpMySqlIntegrationTest {
     @Autowired JdbcTemplate database;
 
     @Test
+    void offersThreePersistedOptionsAndConfirmsTheUsersChoice() throws Exception {
+        Session owner = signupAndLogin();
+        JsonNode result = read(send(post(PLANS).param("optionCount", "3"), owner, CREATE, "options", 201));
+        JsonNode options = result.path("options");
+        assertEquals(3, options.size());
+        assertEquals(result.path("plan"), options.get(0));
+        assertEquals(result, read(send(post(PLANS).param("optionCount", "3"), owner, CREATE, "options", 201)));
+        send(post(PLANS).param("optionCount", "2"), owner, CREATE, "options", 409);
+
+        String path = PLANS + "/" + result.path("requestId").asText();
+        String selected = options.get(1).path("planId").asText();
+        JsonNode confirmation = read(send(put(path + "/confirmation"), owner,
+                "{\"planId\":\"" + selected + "\",\"expectedPlanId\":null}", null, 200));
+        assertEquals(selected, confirmation.at("/confirmation/planId").asText());
+        mvc.perform(get(path).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmedPlan.planId").value(selected));
+    }
+
+    @Test
     void jwtOwnershipAndFullAfterWorkLifecycle() throws Exception {
         Session owner = signupAndLogin();
         Session outsider = signupAndLogin();

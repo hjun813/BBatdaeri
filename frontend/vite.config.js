@@ -1,7 +1,12 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+
+const proxy = {
+  "/api": { target: "http://127.0.0.1:8080", changeOrigin: false },
+};
+
 export default defineConfig({
   plugins: [vue()],
-  server: { proxy: { "/api": "http://127.0.0.1:8080" } },
-  preview: { proxy: { "/api": "http://127.0.0.1:8080" } },
+  server: { proxy },
+  preview: { proxy },
 });

@@ -49,7 +49,7 @@ export const useApp = defineStore("planner", () => {
     user.value = data?.user ?? null;
     token.value = data?.accessToken ?? "";
   }
-  async function raw(path, method, body) {
+  async function raw(path, method, body, headers) {
     let res;
     try {
       res = await fetch("/api/v1" + path, {
@@ -59,6 +59,7 @@ export const useApp = defineStore("planner", () => {
           "Content-Type": "application/json",
           "X-Bbattery": "web",
           ...(token.value ? { Authorization: "Bearer " + token.value } : {}),
+          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -85,7 +86,10 @@ export const useApp = defineStore("planner", () => {
   }
   async function refresh() {
     refreshPending ??= raw("/auth/refresh", "POST")
-      .then(session)
+      .then(async (data) => {
+        token.value = data.accessToken;
+        if (!user.value) user.value = await raw("/users/me", "GET");
+      })
       .catch((e) => {
         if (e.status === 401) session(null);
         throw e;
@@ -93,14 +97,14 @@ export const useApp = defineStore("planner", () => {
       .finally(() => (refreshPending = null));
     return refreshPending;
   }
-  async function api(path, method = "GET", body) {
+  async function api(path, method = "GET", body, headers) {
     try {
-      return await raw(path, method, body);
+      return await raw(path, method, body, headers);
     } catch (e) {
       if (e.status !== 401 || !token.value || path.startsWith("/auth/"))
         throw e;
       await refresh();
-      return raw(path, method, body);
+      return raw(path, method, body, headers);
     }
   }
   async function init() {

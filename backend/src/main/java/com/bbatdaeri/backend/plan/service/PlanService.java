@@ -61,8 +61,12 @@ public class PlanService {
     }
 
     @Transactional
-    public RequestResult create(JwtService.Session session, String key, RequestInput input) {
-        return idempotent(session.userId(), "create", key, input, RequestResult.class, () -> {
+    public RequestResult create(JwtService.Session session, String key, RequestInput input, int optionCount) {
+        if (optionCount < 1 || optionCount > 3) {
+            throw ApiException.invalid("optionCount는 1~3이어야 합니다.");
+        }
+        Object fingerprintInput = optionCount == 1 ? input : new CreateOptions(input, optionCount);
+        return idempotent(session.userId(), "create", key, fingerprintInput, RequestResult.class, () -> {
             if (input.contextType() == null) {
                 throw ApiException.invalid("contextType을 선택해 주세요.");
             }
@@ -71,15 +75,24 @@ public class PlanService {
             Conditions conditions = weekend
                     ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null)
                     : afterWork(input, null, route);
-            Plan plan = weekend ? null : first(recommendations.recommend(conditions, route.origin(), route.returnTo(), null));
+            List<Plan> options = weekend ? List.of()
+                    : recommendations.recommend(conditions, route.origin(), route.returnTo(), null)
+                            .stream().limit(optionCount).toList();
+            Plan plan = first(options);
             Outcome result = weekend ? Outcome.AWAITING_MESSAGE : outcome(plan);
             String id = UUID.randomUUID().toString();
             mapper.insertRequest(id, session.sessionId(), input.contextType(), conditions, utc(conditions.visitAt()),
                     encode(conditions), result);
-            savePlan(id, plan, conditions);
-            return new RequestResult(id, State.DRAFT, result, conditions, plan);
+            // Save the highest-ranked plan last so the latest-plan endpoint still returns it.
+            for (Plan option : options.reversed()) {
+                savePlan(id, option, conditions);
+            }
+            return new RequestResult(id, State.DRAFT, result, conditions, plan,
+                    !weekend && optionCount > 1 ? options : null);
         });
     }
+
+    private record CreateOptions(RequestInput input, int optionCount) {}
 
     public WalkingPreview walkingPreview(String userId, RequestInput input) {
         if (input.contextType() != Context.AFTER_WORK || (input.transport() != null && input.transport() != Transport.WALK)) {

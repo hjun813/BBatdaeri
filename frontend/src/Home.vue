@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from "vue";
+import { ref, computed } from "vue";
 import { useRouter } from "vue-router";
-import { useApp, useAction, batteries, modes, seoulDate } from "./store";
+import { useApp, useAction, batteries, clock } from "./store";
 import Options from "./Options.vue";
 const s = useApp(),
   router = useRouter(),
@@ -10,35 +10,67 @@ const options = ref({
     category: "MIX",
     availableMin: 180,
     budget: "",
-    time: seoulDate() + "T18:30",
+    time: "",
   }),
   open = ref(false),
-  spot = ref(false);
+  result = ref(null),
+  confirmedPlanId = ref(null);
 const current = computed(() => batteries.find((x) => x[0] === s.battery));
-const sample = computed(() =>
-  s.catalog.places.find(
-    (p) => p.region === (s.user?.workStop || "강남역") && p.category === "CAFE",
-  ),
-);
-onMounted(() => run(() => s.loadCatalog()));
+const picks = computed(() => result.value?.options ?? []);
+const displayedPlans = computed(() => confirmedPlanId.value
+  ? picks.value.filter((plan) => plan.planId === confirmedPlanId.value)
+  : picks.value);
+
+function currentLocation() {
+  if (!window.isSecureContext || !navigator.geolocation) {
+    throw Error("현재 위치는 HTTPS 또는 localhost에서 사용할 수 있어요.");
+  }
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      ({ coords: { latitude, longitude } }) => resolve({ latitude, longitude }),
+      ({ code }) => reject(Error(code === 1
+        ? "브라우저에서 위치 접근을 허용한 뒤 다시 시도해 주세요."
+        : "현재 위치를 확인하지 못했어요. 위치 서비스를 확인한 뒤 다시 시도해 주세요.")),
+      { timeout: 10000 },
+    );
+  });
+}
+
 function create() {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
-    if (!s.user.workStop) {
-      s.notify("추천에 사용할 회사와 집 근처 역을 선택해 주세요.");
-      return router.push("/commute");
-    }
-    const o = options.value;
-    const d = await s.api("/plans", "POST", {
-      title: "퇴근길 충전 코스",
-      battery: s.battery,
-      category: o.category,
-      availableMin: o.availableMin,
-      budget: o.budget === "" ? null : Number(o.budget),
-      departure: o.time ? o.time + ":00+09:00" : null,
+    const origin = await currentLocation();
+    const commute = await s.api("/users/me/commute").catch((failure) => {
+      if (failure.status !== 404) throw failure;
+      return null;
     });
-    s.notify("퇴근길 코스를 만들었습니다.");
-    router.push("/plans/" + d.plan.id);
+    const home = commute?.homeStation;
+    const o = options.value;
+    const recommendation = await s.api("/plan-requests?optionCount=3", "POST", {
+      contextType: "AFTER_WORK",
+      fatigueLevel: { 20: "HIGH", 50: "MEDIUM", 90: "LOW" }[s.battery],
+      origin,
+      returnTo: home ? { latitude: home.latitude, longitude: home.longitude } : null,
+      transport: commute?.transport ?? "WALK",
+      availableMinutes: o.availableMin,
+      budgetLimitKrw: o.budget === "" ? null : Number(o.budget),
+      visitAt: o.time ? o.time + ":00+09:00" : null,
+      preferredCategories: o.category === "MIX" ? [] : [o.category],
+    }, { "Idempotency-Key": crypto.randomUUID() });
+    result.value = recommendation;
+    confirmedPlanId.value = null;
+  });
+}
+
+function choose(planId) {
+  run(async () => {
+    const { confirmation } = await s.api(
+      `/plan-requests/${result.value.requestId}/confirmation`,
+      "PUT",
+      { planId, expectedPlanId: null },
+    );
+    confirmedPlanId.value = confirmation.planId;
+    s.notify("선택한 코스를 확정했어요.");
   });
 }
 </script>
@@ -64,16 +96,9 @@ function create() {
       <img src="/images/mascot.webp" alt="가방을 들고 인사하는 빳대리" />
     </section>
     <section class="card controls">
-      <RouterLink class="route-label" to="/commute"
-        >현재 설정: 회사 ({{ s.user?.workStop || "강남역" }}) → 집 ({{
-          s.user?.homeStop || "판교역"
-        }}) <span>›</span></RouterLink
-      >
+      <p class="route-label">현재 위치에서 출발</p>
       <p class="chips">
-        <span>{{
-          s.user?.workStop ? modes[s.user.transport] : "예시 동선"
-        }}</span
-        ><button class="chip" @click="open = !open" :aria-expanded="open">
+        <button class="chip" @click="open = !open" :aria-expanded="open">
           가용 시간 {{ options.availableMin / 60 }}시간 · 조건 변경 ⌄
         </button>
       </p>
@@ -96,7 +121,26 @@ function create() {
           {{ busy ? "불러오는 중…" : "⚡ 오늘 퇴근길 코스 추천받기" }}
         </button>
       </form>
+      <p v-if="error && !result" class="error" role="alert">{{ error }}</p>
+    </section>
+    <section v-if="result" class="card recommendations" aria-labelledby="recommendation-title">
+      <h2 id="recommendation-title">{{ confirmedPlanId ? "확정한 코스" : "내 주변 추천 코스" }}</h2>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="!picks.length" role="status">조건에 맞는 코스가 없어요. 활동이나 가용 시간을 바꿔 다시 찾아보세요.</p>
+      <div v-else class="recommendation-grid">
+        <article v-for="plan in displayedPlans" :key="plan.planId" class="recommendation-option">
+          <h3>{{ plan.summary }}</h3>
+          <p>약 {{ plan.totalMinutes }}분<span v-if="plan.estimatedHomeAt"> · {{ clock(plan.estimatedHomeAt) }} 귀가 예상</span></p>
+          <ol>
+            <li v-for="step in plan.steps" :key="step.stepNo">
+              {{ step.name }} <span>· {{ clock(step.arriveAt) }} 도착 예상</span>
+            </li>
+          </ol>
+          <button v-if="!confirmedPlanId" class="primary full" :disabled="busy" @click="choose(plan.planId)">
+            이 코스로 확정
+          </button>
+        </article>
+      </div>
     </section>
     <RouterLink class="card shortcut" to="/chat"
       ><span class="shortcut-icon">🤖</span>
@@ -115,26 +159,23 @@ function create() {
       </div></RouterLink
     >
   </div>
-  <section class="featured">
-    <h2>오늘 퇴근길 직장인 추천 충전소 ☕</h2>
-    <button class="card spot" @click="spot = !spot" :aria-expanded="spot">
-      <img src="/images/bookshop.webp" alt="따뜻한 조명의 북카페 예시" />
-      <div>
-        <h3>{{ sample?.name || "독립 서점 & 북카페 쉼표" }}</h3>
-        <p>{{ sample?.region || "강남역" }} 인근 · 조용한 휴식 · 북카페</p>
-        <span class="tag">퇴근 후 혼자 쉬기 좋아요</span>
-      </div>
-      <b class="arrow">⌄</b>
-    </button>
-    <div v-if="spot" class="card spot-details">
-      <b>{{ sample?.description || "책과 커피를 함께 즐기는 공간" }}</b>
-      <p>
-        예상 체류 {{ sample?.stayMin || 45 }}분 · 예상 비용
-        {{ (sample?.cost || 6500).toLocaleString() }}원
-      </p>
-    </div>
-    <p class="note">
-      시범 장소와 이미지를 사용합니다. 이동시간과 비용은 시연용 추정치입니다.
-    </p>
-  </section>
 </template>
+
+<style scoped>
+.recommendations { grid-column: 1 / -1; }
+.recommendation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+}
+.recommendation-option {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #ddd7cd;
+  border-radius: 1rem;
+  padding: 1rem;
+}
+.recommendation-option ol { padding-left: 1.25rem; }
+.recommendation-option li span { font-size: 0.875rem; }
+.recommendation-option button { margin-top: auto; }
+</style>

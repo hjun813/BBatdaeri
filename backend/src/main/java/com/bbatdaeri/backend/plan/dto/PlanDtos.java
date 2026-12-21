@@ -58,7 +58,12 @@ public final class PlanDtos {
                                  Integer totalMinutes, OffsetDateTime estimatedHomeAt) {}
     public record Confirmation(String planId, OffsetDateTime confirmedAt, OffsetDateTime completedAt) {}
     public record Feedback(int satisfaction, String comment, OffsetDateTime submittedAt) {}
-    public record RequestResult(String requestId, State state, Outcome outcome, Conditions conditions, Plan plan) {}
+    public record RequestResult(String requestId, State state, Outcome outcome, Conditions conditions, Plan plan,
+                                @JsonInclude(JsonInclude.Include.NON_NULL) List<Plan> options) {
+        public RequestResult(String requestId, State state, Outcome outcome, Conditions conditions, Plan plan) {
+            this(requestId, state, outcome, conditions, plan, null);
+        }
+    }
     public record MessageResult(String requestId, Outcome outcome, String answer, List<String> missingFields, Plan plan) {}
     public record StateResult(State state, Confirmation confirmation) {}
     public record RequestDetail(String requestId, Context contextType, State state, Outcome outcome, Conditions conditions,
