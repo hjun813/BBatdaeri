@@ -236,7 +236,7 @@ class MvpMySqlIntegrationTest {
         assertEquals(restaurant, weekendReply.at("/plan/steps/0/placeId").asText());
         assertEquals(cafe, weekendReply.at("/plan/steps/1/placeId").asText());
 
-        var dessertReply = read(send(post(weekendPath), owner, "{\"text\":\"디저트 가게 하나만 추천해줘\"}",
+        var dessertReply = read(send(post(weekendPath), owner, "{\"text\":\"4시간 있는데 조용한 카페 하나만 추천해줘\"}",
                 "weekend-dessert", 200));
         assertEquals("PLAN_READY", dessertReply.path("outcome").asText());
         assertEquals(1, dessertReply.at("/plan/steps").size());

@@ -84,25 +84,15 @@ class ChatConditions {
         }
 
         Integer position = context == Context.AFTER_WORK ? targetStep(lower) : null;
-        Integer stops = old.maxStops();
-        if (mentions(lower, "한 곳", "한곳", "한 군데", "1곳", "1개 장소", "하나만", "카페 하나")) {
-            stops = 1;
-        } else if (mentions(lower, "두 곳", "두곳", "2곳", "2개 장소")) {
-            stops = 2;
-        } else if (mentions(lower, "세 곳", "세곳", "3곳", "3개 장소")) {
-            stops = 3;
-        } else if (mentions(lower, "네 곳", "네곳", "4곳", "4개 장소")) {
-            stops = 4;
-        } else if (mealAndCafe && (stops == null || stops < 2)) {
+        Integer requestedStops = requestedStops(lower);
+        Integer stops = requestedStops != null ? requestedStops : old.maxStops();
+        if (requestedStops == null && mealAndCafe && (stops == null || stops < 2)) {
             stops = 2;
         }
         Integer window = old.availableMinutes();
         var duration = WINDOW.matcher(lower);
         if (duration.find()) {
             window = Integer.parseInt(duration.group(1)) * ("시간".equals(duration.group(2)) ? 60 : 1);
-            if (context == Context.WEEKEND && window >= 210 && (stops == null || stops < 3)) {
-                stops = Math.min(4, Math.max(3, window / 60));
-            }
         }
         Integer budget = old.budgetLimitKrw();
         var cost = BUDGET.matcher(lower);
@@ -138,6 +128,22 @@ class ChatConditions {
         }
         if (mentions(compact, "카페만", "커피숍만")) {
             return Category.CAFE;
+        }
+        return null;
+    }
+
+    Integer requestedStops(String text) {
+        if (mentions(text, "한 곳", "한곳", "한 군데", "1곳", "1개 장소", "하나만", "카페 하나")) {
+            return 1;
+        }
+        if (mentions(text, "두 곳", "두곳", "2곳", "2개 장소")) {
+            return 2;
+        }
+        if (mentions(text, "세 곳", "세곳", "3곳", "3개 장소")) {
+            return 3;
+        }
+        if (mentions(text, "네 곳", "네곳", "4곳", "4개 장소")) {
+            return 4;
         }
         return null;
     }

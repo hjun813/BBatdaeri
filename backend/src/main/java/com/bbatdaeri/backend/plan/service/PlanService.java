@@ -270,6 +270,7 @@ public class PlanService {
         }
 
         Conditions next = chat.apply(previous, input, row.contextType());
+        Integer requestedStops = chat.requestedStops(input.text());
         ChatAdvisor.AgentIntent intent = advisor.understandIntent(input.text(), previous, base, row.contextType());
         if (intent != null && intent.chatOnly() && intent.directReply() != null) {
             return new MessageResult(requestId, Outcome.NEEDS_INPUT, intent.directReply(), List.of(), null);
@@ -305,11 +306,7 @@ public class PlanService {
             Integer mergedReplace = next.replaceStep() != null ? next.replaceStep()
                     : (row.contextType() == Context.AFTER_WORK ? intent.replaceStep() : null);
             Integer mergedWindow = intent.availableMinutes() != null ? intent.availableMinutes() : next.availableMinutes();
-            Integer mergedStops = intent.maxStops() != null ? intent.maxStops() : next.maxStops();
-            if (row.contextType() == Context.WEEKEND && mergedWindow != null && mergedWindow >= 210
-                    && (mergedStops == null || mergedStops < 3)) {
-                mergedStops = Math.min(4, Math.max(3, mergedWindow / 60));
-            }
+            Integer mergedStops = requestedStops == null && intent.maxStops() != null ? intent.maxStops() : next.maxStops();
             OffsetDateTime mergedVisit = next.visitAt();
             if (mergedVisit == null && intent.dateHint() != null) {
                 LocalDate today = LocalDate.now(LOCAL_ZONE);
@@ -347,6 +344,10 @@ public class PlanService {
             next = replacement(next, List.of(namedTarget.name()), steps.getFirst(), base.steps().size());
         }
         if (row.contextType() == Context.WEEKEND) {
+            Integer stops = next.maxStops();
+            if (stops == null && next.availableMinutes() != null && next.availableMinutes() >= 210) {
+                stops = Math.min(4, Math.max(3, next.availableMinutes() / 60));
+            }
             boolean hasIntent = (next.categories() != null && !next.categories().isEmpty())
                     || next.areaCode() != null
                     || next.visitAt() != null
@@ -368,7 +369,7 @@ public class PlanService {
                                 .atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
                 next = new Conditions(next.fatigueLevel(), resolvedArea, resolvedVisit,
                         next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
-                        next.categories(), next.replaceStep(), next.maxStops(), next.avoidCategory());
+                        next.categories(), next.replaceStep(), stops, next.avoidCategory());
             }
         }
         List<String> missing = new ArrayList<>();
