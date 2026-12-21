@@ -211,31 +211,6 @@ const nav = [
           </Transition>
         </RouterView>
       </main>
-
-      <footer
-        v-if="!isFullBleed && route.path !== '/chat'"
-        class="site-footer"
-      >
-        <div class="footer-inner">
-          <div class="footer-brand-col">
-            <RouterLink to="/" class="footer-brand" aria-label="빳대리 홈">
-              <img
-                src="/images/bb_logo.png"
-                alt="빳대리"
-                class="brand-logo-img is-footer"
-              />
-            </RouterLink>
-            <p class="footer-tagline">지친 퇴근길, 나를 채우는 작은 충전소</p>
-          </div>
-          <nav class="footer-links" aria-label="푸터 메뉴">
-            <RouterLink to="/">홈 · 탐색</RouterLink>
-            <RouterLink to="/chat">AI 주말 코스</RouterLink>
-            <RouterLink to="/records">월간 충전 기록</RouterLink>
-            <RouterLink :to="activePath">동선 설정</RouterLink>
-          </nav>
-          <p class="footer-copy">© 2026 Bbattery. All rights reserved.</p>
-        </div>
-      </footer>
     </div>
   </div>
 
