@@ -76,8 +76,7 @@ public class PlanService {
                     ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null)
                     : afterWork(input, null, route);
             List<Plan> options = weekend ? List.of()
-                    : recommendations.recommend(conditions, route.origin(), route.returnTo(), null)
-                            .stream().limit(optionCount).toList();
+                    : recommendations.recommendAfterWorkOptions(conditions, route.origin(), route.returnTo(), optionCount);
             Plan plan = first(options);
             Outcome result = weekend ? Outcome.AWAITING_MESSAGE : outcome(plan);
             String id = UUID.randomUUID().toString();

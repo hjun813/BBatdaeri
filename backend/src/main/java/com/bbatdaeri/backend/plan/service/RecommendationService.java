@@ -20,11 +20,14 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class RecommendationService {
@@ -42,10 +45,34 @@ public class RecommendationService {
     }
 
     List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base) {
+        return recommend(conditions, origin, returnTo, base, 8, false);
+    }
+
+    List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo, int count) {
+        return recommend(conditions, origin, returnTo, null, count, count > 1);
+    }
+
+    private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
+                                 int limit, boolean diversify) {
+        int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
+        boolean afterWork = origin != null;
+        boolean hasFixedShow = conditions.categories() != null
+                && (conditions.categories().contains(Category.MOVIE.name())
+                    || conditions.categories().contains(Category.PERFORMANCE.name()));
         List<Candidate> candidates = plans.candidates(conditions.areaCode(),
                 origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(), conditions.categories(), conditions.avoidCategory());
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
         List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
+        if (afterWork && stops == 2 && (conditions.categories() == null || conditions.categories().isEmpty())) {
+            // Search both groups so nearby restaurants cannot fill the entire SQL candidate limit.
+            List<Candidate> meals = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
+                    List.of(Category.FOOD.name()), conditions.avoidCategory());
+            List<Candidate> sights = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
+                    List.of(Category.CULTURE.name(), Category.ATTRACTION.name(), Category.OUTDOOR.name()), conditions.avoidCategory());
+            var known = candidates.stream().map(Candidate::placeId).collect(Collectors.toSet());
+            Stream.concat(meals.stream(), sights.stream()).filter(place -> known.add(place.placeId()))
+                    .map(Visit::regular).forEach(available::add);
+        }
         if (conditions.categories() != null) {
             double latitudeRadius = radius / 111.0;
             double longitudeRadius = origin == null ? 0 : latitudeRadius / Math.max(0.01, Math.cos(Math.toRadians(origin.latitude())));
@@ -66,12 +93,12 @@ public class RecommendationService {
         if (base != null && conditions.replaceStep() != null) {
             targetedRevisions(conditions, origin, returnTo, base, nearby, hours, options);
         } else {
-            int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
             for (Visit first : nearby) {
                 add(options, List.of(first), conditions, origin, returnTo, base, hours);
                 if (stops == 2) {
                     for (Visit second : nearby) {
-                        if (!first.key().equals(second.key())) {
+                        if (!first.key().equals(second.key())
+                                && (!afterWork || hasFixedShow || isDinnerThenSight(first, second))) {
                             add(options, List.of(first, second), conditions, origin, returnTo, base, hours);
                         }
                     }
@@ -86,8 +113,37 @@ public class RecommendationService {
                 .map(Candidate::placeId).collect(Collectors.toSet());
         Comparator<Plan> byDemoCount = Comparator.comparingLong(plan -> plan.steps().stream()
                 .filter(step -> demoIds.contains(step.placeId())).count());
-        return options.stream().sorted(byDemoCount.thenComparing(priority).thenComparingInt(Plan::totalMinutes))
-                .limit(8).toList();
+        Comparator<Plan> rank = priority.thenComparingInt(Plan::totalMinutes);
+        if (diversify) {
+            return distinctOptions(options, byDemoCount, rank, limit);
+        }
+        return options.stream().sorted(byDemoCount.thenComparing(rank)).limit(limit).toList();
+    }
+
+    private boolean isDinnerThenSight(Visit first, Visit second) {
+        Candidate meal = first.place();
+        if (!Category.FOOD.name().equals(meal.category()) || Category.CAFE.name().equals(meal.foodType())) {
+            return false;
+        }
+        return second.session() != null || switch (second.place().category()) {
+            case "CULTURE", "ATTRACTION", "OUTDOOR" -> true;
+            default -> false;
+        };
+    }
+
+    private List<Plan> distinctOptions(List<Plan> candidates, Comparator<Plan> byDemoCount,
+                                       Comparator<Plan> rank, int limit) {
+        Set<String> shownPlaces = new HashSet<>();
+        List<Plan> selected = new ArrayList<>();
+        var order = byDemoCount.thenComparingLong(plan -> plan.steps().stream()
+                .filter(step -> shownPlaces.contains(step.placeId())).count()).thenComparing(rank);
+        while (selected.size() < limit && !candidates.isEmpty()) {
+            Plan next = candidates.stream().min(order).orElseThrow();
+            selected.add(next);
+            candidates.remove(next);
+            next.steps().forEach(step -> shownPlaces.add(step.placeId()));
+        }
+        return List.copyOf(selected);
     }
 
     WalkingPreview previewWalking(Conditions conditions, Coordinate origin, Coordinate home) {

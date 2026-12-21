@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.util.HashSet;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -55,6 +56,37 @@ class MvpMySqlIntegrationTest {
         mvc.perform(get(path).header("Authorization", bearer(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.confirmedPlan.planId").value(selected));
+    }
+
+    @Test
+    void recommendsDinnerBeforeSightseeingAndSpreadsPlacesAcrossOptions() throws Exception {
+        String prefix = "diverse-" + UUID.randomUUID();
+        for (int index = 0; index < 3; index++) {
+            database.update("""
+                    INSERT INTO places (place_id, source_type, external_id, name, category, latitude, longitude,
+                                        expected_stay_min, food_type)
+                    VALUES (?, 'TEST', ?, '검증 식당', 'FOOD', 33.450, ?, 45, 'RESTAURANT'),
+                           (?, 'TEST', ?, '검증 볼거리', 'CULTURE', 33.452, ?, 40, NULL)
+                    """, prefix + "-meal-" + index, prefix + "-meal-" + index, 126.57 + index * 0.001,
+                    prefix + "-sight-" + index, prefix + "-sight-" + index, 126.57 + index * 0.001);
+        }
+        Session owner = signupAndLogin();
+        String input = """
+                {"contextType":"AFTER_WORK","fatigueLevel":"MEDIUM","availableMinutes":120,
+                 "origin":{"latitude":33.450,"longitude":126.570},"visitAt":"2027-01-08T17:30:00+09:00"}
+                """;
+        JsonNode options = read(send(post(PLANS).param("optionCount", "3"), owner, input, "diversity", 201)).path("options");
+        assertEquals(3, options.size());
+        var shown = new HashSet<String>();
+        for (JsonNode option : options) {
+            JsonNode steps = option.path("steps");
+            assertEquals(2, steps.size());
+            assertEquals("FOOD", steps.get(0).path("category").asText());
+            assertEquals("CULTURE", steps.get(1).path("category").asText());
+            for (JsonNode step : steps) {
+                assertTrue(shown.add(step.path("placeId").asText()));
+            }
+        }
     }
 
     @Test
