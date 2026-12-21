@@ -60,8 +60,8 @@ function toSeoulYmd(iso) {
 function itemDate(p) {
   const log = logsByRequest.value.get(p.requestId);
   if (log?.visitDate) return log.visitDate;
-  const d = details.value[p.requestId];
-  if (d?.conditions?.visitAt) return toSeoulYmd(d.conditions.visitAt);
+  const visitAt = recordConditions(p)?.visitAt;
+  if (visitAt) return toSeoulYmd(visitAt);
   return toSeoulYmd(p.createdAt);
 }
 
@@ -93,7 +93,16 @@ const confirmedCount = computed(
 );
 
 const filterTabs = computed(() => [
-  { key: "", label: "전체", count: items.value.length },
+  {
+    key: "",
+    label: "확정·완료",
+    count: items.value.filter((p) => p.state !== "DRAFT").length,
+  },
+  {
+    key: "DRAFT",
+    label: "초안",
+    count: items.value.filter((p) => p.state === "DRAFT").length,
+  },
   {
     key: "CONFIRMED",
     label: "확정",
@@ -109,7 +118,7 @@ const filterTabs = computed(() => [
 const filtered = computed(() =>
   items.value.filter(
     (p) =>
-      (!filter.value || p.state === filter.value) &&
+      (filter.value ? p.state === filter.value : p.state !== "DRAFT") &&
       (!selected.value || itemDate(p) === selected.value),
   ),
 );
@@ -126,8 +135,8 @@ const average = computed(() => {
 });
 
 function formatVisitStamp(p) {
-  const d = details.value[p.requestId];
-  const iso = d?.conditions?.visitAt || p.createdAt;
+  const visitAt = recordConditions(p)?.visitAt;
+  const iso = visitAt || p.createdAt;
   if (!iso) return "";
   const dt = new Date(iso);
   const parts = new Intl.DateTimeFormat("ko-KR", {
@@ -139,16 +148,24 @@ function formatVisitStamp(p) {
   const mm = parts.find((x) => x.type === "month")?.value ?? "";
   const dd = parts.find((x) => x.type === "day")?.value ?? "";
   const wd = parts.find((x) => x.type === "weekday")?.value ?? "";
-  const time = d?.conditions?.visitAt ? " " + clock(d.conditions.visitAt) : "";
+  const time = visitAt ? " " + clock(visitAt) : "";
   return `${mm}.${dd}(${wd})${time}`;
 }
 
-function cardTitle(p) {
+function recordConditions(p) {
   const d = details.value[p.requestId];
-  const plan = d?.confirmedPlan ?? d?.latestPlan;
+  return d?.savedDraft?.conditions ?? d?.conditions;
+}
+
+function recordPlan(p) {
+  const d = details.value[p.requestId];
+  return d?.confirmedPlan ?? d?.savedDraft?.plan ?? d?.latestPlan;
+}
+
+function cardTitle(p) {
+  const plan = recordPlan(p);
   const steps = plan?.steps ?? [];
-  if (steps.length === 1) return steps[0].name;
-  if (steps.length > 1) return `${steps[0].name} 외 ${steps.length - 1}곳`;
+  if (steps.length) return steps.map((step) => step.name).join(" → ");
   const logSummary = logsByRequest.value.get(p.requestId)?.summary;
   if (logSummary) return logSummary;
   if (plan?.summary) return plan.summary;
@@ -163,13 +180,12 @@ function cardTitle(p) {
 }
 
 function cardMeta(p) {
-  const d = details.value[p.requestId];
-  const plan = d?.confirmedPlan ?? d?.latestPlan;
+  const plan = recordPlan(p);
   const parts = [];
   if (plan?.totalMinutes) {
     parts.push(`약 ${formatDuration(plan.totalMinutes)}`);
   }
-  const fatigue = d?.conditions?.fatigueLevel;
+  const fatigue = recordConditions(p)?.fatigueLevel;
   if (fatigue && batteryByFatigue[fatigue]) {
     parts.push(`${batteryTone(batteryByFatigue[fatigue]).label} 모드`);
   }
@@ -177,11 +193,6 @@ function cardMeta(p) {
     parts.push(p.contextType === "WEEKEND" ? "AI 주말 코스" : "퇴근길 코스");
   }
   return parts.join(" · ");
-}
-
-function cardPlanId(p) {
-  const d = details.value[p.requestId];
-  return d?.latestPlan?.planId ?? p.planId ?? null;
 }
 
 function cardFeedback(p) {
@@ -193,28 +204,35 @@ function cardFeedback(p) {
 }
 
 async function enrichDetails(list) {
-  const targets = list.slice(0, 20).filter((item) => !details.value[item.requestId]);
-  if (!targets.length) return;
-  const settled = await Promise.allSettled(
-    targets.map((item) => s.api(planPath(item.requestId))),
-  );
-  const next = { ...details.value };
-  settled.forEach((res, idx) => {
-    if (res.status === "fulfilled" && res.value) {
-      next[targets[idx].requestId] = res.value;
-    }
-  });
-  details.value = next;
+  const batchSize = 20;
+  for (let offset = 0; offset < list.length; offset += batchSize) {
+    const targets = list.slice(offset, offset + batchSize)
+      .filter((item) => !details.value[item.requestId]);
+    const settled = await Promise.allSettled(
+      targets.map((item) => s.api(planPath(item.requestId))),
+    );
+    settled.forEach((res, idx) => {
+      if (res.status === "fulfilled" && res.value) {
+        details.value[targets[idx].requestId] = res.value;
+      }
+    });
+  }
 }
 
 async function load() {
-  const [list, calendar] = await Promise.all([
+  const [drafts, list, calendar] = await Promise.all([
+    s.listAll("/plan-requests?state=DRAFT"),
     s.listAll("/plan-requests"),
     s.api("/calendar?month=" + month.value),
   ]);
-  const sorted = list
-    .filter((item) => item.state === "CONFIRMED" || item.state === "COMPLETED")
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const dedup = new Map();
+  for (const item of [...drafts, ...list]) {
+    if (item.state === "DRAFT" && item.draftRegistered !== true) continue;
+    dedup.set(item.requestId, item);
+  }
+  const sorted = Array.from(dedup.values()).sort(
+    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  );
   items.value = sorted;
   logs.value = calendar.items;
   enrichDetails(sorted);
@@ -232,6 +250,7 @@ function move(delta) {
     await load();
   });
 }
+
 </script>
 
 <template>
@@ -408,12 +427,13 @@ function move(delta) {
       <div v-else-if="!busy" class="card records-empty">
         <h3>
           {{
-            selected
-              ? "선택한 날짜에 확정된 일정이 없어요."
-              : "확정된 일정이 아직 없어요."
+            filter === "DRAFT"
+              ? (selected ? "선택한 날짜에 초안이 없어요." : "등록한 초안이 아직 없어요.")
+              : (selected ? "선택한 날짜에 확정된 일정이 없어요." : "확정된 일정이 아직 없어요.")
           }}
         </h3>
-        <p>홈에서 퇴근 코스를 추천받고 마음에 드는 코스를 확정해 보세요.</p>
+        <p v-if="filter === 'DRAFT'">추천 코스 상세보기에서 초안으로 등록할 수 있어요.</p>
+        <p v-else>홈에서 퇴근 코스를 추천받고 마음에 드는 코스를 확정해 보세요.</p>
         <RouterLink to="/" class="text-btn">
           홈으로 이동
           <ArrowRight :size="14" :stroke-width="2.2" aria-hidden="true" />

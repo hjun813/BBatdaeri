@@ -46,6 +46,7 @@ import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestDetail;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestInput;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestItem;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestPage;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.SavedDraft;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestResult;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.State;
 import com.bbatdaeri.backend.plan.dto.PlanDtos.StateResult;
@@ -152,10 +153,9 @@ public class PlanService {
         var rows = mapper.list(userId, desired == null ? null : desired.name(), anchor, limit + 1);
         var items = rows.stream().limit(limit).map(row -> {
             ConfirmationRow confirmed = mapper.confirmation(row.requestId());
-            PlanRow latest = confirmed == null ? mapper.latestPlan(row.requestId()) : null;
-            String planId = confirmed != null ? confirmed.planId() : latest == null ? null : latest.planId();
+            String planId = confirmed != null ? confirmed.planId() : row.draftPlanId();
             return new RequestItem(row.requestId(), row.contextType(), state(confirmed), row.outcome(),
-                    planId, outputTime(row.createdAt()));
+                    planId, outputTime(row.createdAt()), confirmed == null && row.draftRegisteredAt() != null);
         }).toList();
         return new RequestPage(items, rows.size() > limit ? items.getLast().requestId() : null);
     }
@@ -164,10 +164,30 @@ public class PlanService {
     public RequestDetail detail(String userId, String requestId) {
         RequestRow row = owned(userId, requestId, false);
         var confirmed = mapper.confirmation(requestId);
-        return new RequestDetail(requestId, row.contextType(), state(confirmed), row.outcome(), conditions(row),
-                assemble(mapper.latestPlan(requestId)), confirmed == null ? null
+        State current = state(confirmed);
+        Plan latest = assemble(mapper.latestPlan(requestId));
+        SavedDraft savedDraft = null;
+        if (current == State.DRAFT && row.draftRegisteredAt() != null) {
+            String draftPlanId = row.draftPlanId();
+            Plan draftPlan = latest != null && draftPlanId.equals(latest.planId()) ? latest
+                    : assemble(mapper.findPlan(requestId, draftPlanId));
+            Conditions draftConditions = decode(mapper.planConditions(requestId, draftPlanId), Conditions.class);
+            savedDraft = new SavedDraft(draftPlan, draftConditions);
+        }
+        return new RequestDetail(requestId, row.contextType(), current, row.outcome(), conditions(row),
+                latest, confirmed == null ? null
                 : assemble(mapper.findPlan(requestId, confirmed.planId())), confirmation(confirmed),
-                feedback(mapper.feedback(requestId)));
+                current == State.COMPLETED ? feedback(mapper.feedback(requestId)) : null, savedDraft);
+    }
+
+    @Transactional
+    public void registerDraft(String userId, String requestId, String planId) {
+        owned(userId, requestId, true);
+        if (mapper.confirmation(requestId) != null) {
+            throw conflict("확정하거나 완료한 일정은 초안으로 등록할 수 없습니다.");
+        }
+        requirePlan(requestId, planId);
+        mapper.registerDraft(requestId, planId);
     }
 
     @Transactional(readOnly = true)
@@ -229,13 +249,13 @@ public class PlanService {
     }
 
     @Transactional
-    public void deleteDraft(String userId, String requestId) {
+    public void deleteRequest(String userId, String requestId, State expectedState) {
         owned(userId, requestId, true);
-        if (mapper.confirmation(requestId) != null) {
-            throw conflict("확정 전 초안만 삭제할 수 있습니다.");
+        if (state(mapper.confirmation(requestId)) != expectedState) {
+            throw conflict("일정 상태가 변경되었습니다. 상세보기를 새로고침한 뒤 다시 시도해 주세요.");
         }
         history.deleteMessages(requestId);
-        mapper.deleteDraft(requestId);
+        mapper.deleteRequest(requestId);
     }
 
     @Transactional
@@ -502,9 +522,28 @@ public class PlanService {
         if (existing == null) {
             mapper.insertConfirmation(id, input.planId());
         } else {
+            mapper.deleteFeedback(id);
             mapper.changeConfirmation(id, input.planId());
         }
         return new StateResult(State.CONFIRMED, confirmation(mapper.confirmation(id)));
+    }
+
+    @Transactional
+    public void cancelConfirmation(String userId, String id, String expectedPlanId) {
+        owned(userId, id, true);
+        ConfirmationRow current = mapper.confirmation(id);
+        if (current == null) {
+            return;
+        }
+        if (state(current) == State.COMPLETED) {
+            throw conflict("완료한 코스는 초안으로 되돌릴 수 없습니다.");
+        }
+        if (!current.planId().equals(expectedPlanId)) {
+            throw ApiException.conflict("PLAN_VERSION_CONFLICT", "현재 확정한 코스가 변경되었습니다.");
+        }
+        mapper.deleteFeedback(id);
+        mapper.deleteConfirmation(id);
+        mapper.registerDraft(id, current.planId());
     }
 
     @Transactional
@@ -519,6 +558,22 @@ public class PlanService {
         }
         mapper.complete(id);
         return new StateResult(State.COMPLETED, confirmation(mapper.confirmation(id)));
+    }
+
+    @Transactional
+    public void cancelCompletion(String userId, String id, OffsetDateTime expectedCompletedAt) {
+        owned(userId, id, true);
+        ConfirmationRow current = mapper.confirmation(id);
+        if (current == null) {
+            throw conflict("확정한 일정을 찾을 수 없습니다.");
+        }
+        if (current.completedAt() == null) {
+            return;
+        }
+        if (!current.completedAt().equals(utc(expectedCompletedAt))) {
+            throw conflict("이용 완료 시각이 변경되었습니다. 상세보기를 새로고침한 뒤 다시 시도해 주세요.");
+        }
+        mapper.cancelCompletion(id);
     }
 
     @Transactional

@@ -8,7 +8,7 @@ public final class PlanRows {
     private PlanRows() {}
 
     public record RequestRow(String requestId, Context contextType, Outcome outcome, String conditionsJson,
-                             LocalDateTime createdAt) {}
+                             LocalDateTime createdAt, String draftPlanId, LocalDateTime draftRegisteredAt) {}
     public record PlanRow(String planId, String parentPlanId, String summary, int totalMinutes, Integer extraTravelMinutes,
                           Integer returnTravelMinutes, LocalDateTime estimatedHomeAt, Integer estimatedCostKrw) {}
     public record StepRow(int stepNo, String placeId, String name, String category, double latitude, double longitude,

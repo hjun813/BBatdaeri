@@ -74,9 +74,12 @@ public final class PlanDtos {
     }
     public record MessageResult(String requestId, Outcome outcome, String answer, List<String> missingFields, Plan plan) {}
     public record StateResult(State state, Confirmation confirmation) {}
+    public record DraftInput(String planId) {}
+    public record SavedDraft(Plan plan, Conditions conditions) {}
     public record RequestDetail(String requestId, Context contextType, State state, Outcome outcome, Conditions conditions,
-                                Plan latestPlan, Plan confirmedPlan, Confirmation confirmation, Feedback feedback) {}
+                                Plan latestPlan, Plan confirmedPlan, Confirmation confirmation, Feedback feedback,
+                                SavedDraft savedDraft) {}
     public record RequestItem(String requestId, Context contextType, State state, Outcome outcome,
-                              String planId, OffsetDateTime createdAt) {}
+                              String planId, OffsetDateTime createdAt, boolean draftRegistered) {}
     public record RequestPage(List<RequestItem> items, String nextCursor) {}
 }

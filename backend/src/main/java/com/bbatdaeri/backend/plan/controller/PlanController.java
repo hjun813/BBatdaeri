@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +19,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.time.OffsetDateTime;
 
 @RestController
 @RequestMapping("/api/v1/plan-requests")
@@ -105,6 +107,13 @@ public class PlanController {
         return plans.detail(user.getName(), requestId);
     }
 
+    @PutMapping("/{requestId}/draft")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "선택한 추천 버전을 월간 충전 기록에 초안으로 등록")
+    public void registerDraft(Principal user, @PathVariable String requestId, @RequestBody DraftInput input) {
+        plans.registerDraft(user.getName(), requestId, input.planId());
+    }
+
     @PatchMapping("/{requestId}")
     @Operation(summary = "퇴근 초안의 피로도·추천 조건 수정")
     public RequestResult update(Principal user, @PathVariable String requestId,
@@ -115,9 +124,10 @@ public class PlanController {
 
     @DeleteMapping("/{requestId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "추천 초안 삭제")
-    public void delete(Principal user, @PathVariable String requestId) {
-        plans.deleteDraft(user.getName(), requestId);
+    @Operation(summary = "추천 일정 삭제", description = "현재 일정 상태가 expectedState와 일치해야 합니다.")
+    public void delete(Principal user, @PathVariable String requestId,
+                       @RequestParam(defaultValue = "DRAFT") State expectedState) {
+        plans.deleteRequest(user.getName(), requestId, expectedState);
     }
 
     @PostMapping("/{requestId}/steps/{stepNo}/swap")
@@ -157,9 +167,24 @@ public class PlanController {
         return plans.confirm(user.getName(), requestId, input);
     }
 
+    @DeleteMapping("/{requestId}/confirmation")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "일정 확정을 취소하고 초안으로 되돌리기")
+    public void cancelConfirmation(Principal user, @PathVariable String requestId, @RequestParam String expectedPlanId) {
+        plans.cancelConfirmation(user.getName(), requestId, expectedPlanId);
+    }
+
     @PutMapping("/{requestId}/completion")
     @Operation(summary = "확정 코스 이용 완료")
     public StateResult complete(Principal user, @PathVariable String requestId, @RequestBody CompleteInput input) {
         return plans.complete(user.getName(), requestId, input);
+    }
+
+    @DeleteMapping("/{requestId}/completion")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "이용 완료를 취소하고 확정 일정으로 되돌리기")
+    public void cancelCompletion(Principal user, @PathVariable String requestId,
+                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime expectedCompletedAt) {
+        plans.cancelCompletion(user.getName(), requestId, expectedCompletedAt);
     }
 }
