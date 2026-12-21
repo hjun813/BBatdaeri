@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
-import { useApp, useAction, batteries, clock } from "./store";
+import { useApp, useAction, batteries, modes } from "./store";
 import Options from "./Options.vue";
 const s = useApp(),
   router = useRouter(),
@@ -13,64 +13,45 @@ const options = ref({
     time: "",
   }),
   open = ref(false),
-  result = ref(null),
-  confirmedPlanId = ref(null);
+  spot = ref(false);
 const current = computed(() => batteries.find((x) => x[0] === s.battery));
-const picks = computed(() => result.value?.options ?? []);
-const displayedPlans = computed(() => confirmedPlanId.value
-  ? picks.value.filter((plan) => plan.planId === confirmedPlanId.value)
-  : picks.value);
-
-function currentLocation() {
-  if (!window.isSecureContext || !navigator.geolocation) {
-    throw Error("현재 위치는 HTTPS 또는 localhost에서 사용할 수 있어요.");
-  }
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      ({ coords: { latitude, longitude } }) => resolve({ latitude, longitude }),
-      ({ code }) => reject(Error(code === 1
-        ? "브라우저에서 위치 접근을 허용한 뒤 다시 시도해 주세요."
-        : "현재 위치를 확인하지 못했어요. 위치 서비스를 확인한 뒤 다시 시도해 주세요.")),
-      { timeout: 10000 },
-    );
-  });
-}
-
+const sample = computed(
+  () =>
+    s.catalog.places.find(
+      (p) =>
+        p.region === (s.user?.workStop || "강남역") && p.category === "CAFE",
+    ) || s.catalog.places[0],
+);
+const stats = ref({}),
+  picked = ref(false);
+onMounted(() =>
+  run(async () => {
+    await Promise.all([s.loadCatalog(), s.loadDefaults()]);
+    if (!picked.value) s.battery = s.defaults.battery;
+    if (s.user)
+      stats.value = await s.api(
+        "/home/summary" + (sample.value ? "?placeId=" + sample.value.id : ""),
+      );
+  }),
+);
 function create() {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
-    const origin = await currentLocation();
-    const commute = await s.api("/users/me/commute").catch((failure) => {
-      if (failure.status !== 404) throw failure;
-      return null;
-    });
-    const home = commute?.homeStation;
+    if (!s.user.workStop) {
+      s.notify("추천에 사용할 회사와 집 위치를 저장해 주세요.");
+      return router.push("/commute");
+    }
     const o = options.value;
-    const recommendation = await s.api("/plan-requests?optionCount=3", "POST", {
-      contextType: "AFTER_WORK",
-      fatigueLevel: { 20: "HIGH", 50: "MEDIUM", 90: "LOW" }[s.battery],
-      origin,
-      returnTo: home ? { latitude: home.latitude, longitude: home.longitude } : null,
-      transport: commute?.transport ?? "WALK",
-      availableMinutes: o.availableMin,
-      budgetLimitKrw: o.budget === "" ? null : Number(o.budget),
-      visitAt: o.time ? o.time + ":00+09:00" : null,
-      preferredCategories: o.category === "MIX" ? [] : [o.category],
-    }, { "Idempotency-Key": crypto.randomUUID() });
-    result.value = recommendation;
-    confirmedPlanId.value = null;
-  });
-}
-
-function choose(planId) {
-  run(async () => {
-    const { confirmation } = await s.api(
-      `/plan-requests/${result.value.requestId}/confirmation`,
-      "PUT",
-      { planId, expectedPlanId: null },
-    );
-    confirmedPlanId.value = confirmation.planId;
-    s.notify("선택한 코스를 확정했어요.");
+    const d = await s.api("/plans", "POST", {
+      title: "퇴근길 충전 코스",
+      battery: s.battery,
+      category: o.category,
+      availableMin: o.availableMin,
+      budget: o.budget === "" ? null : Number(o.budget),
+      departure: o.time ? o.time + ":00+09:00" : null,
+    });
+    s.notify("퇴근길 코스를 만들었습니다.");
+    router.push("/plans/" + d.plan.id);
   });
 }
 </script>
@@ -89,16 +70,29 @@ function choose(planId) {
           >
         </h1>
         <p>
-          <b>{{ current[1] }}</b
-          ><br />퇴근길에 어디서 충전할까요?
+          <b>{{ current[1] }}</b><br />퇴근길에 어디서 충전할까요?
         </p>
       </div>
       <img src="/images/mascot.webp" alt="가방을 들고 인사하는 빳대리" />
     </section>
     <section class="card controls">
-      <p class="route-label">현재 위치에서 출발</p>
+      <RouterLink class="route-label" to="/commute"
+        >현재 설정: 회사 ({{ s.user?.workStop || "강남역" }}) → 집 ({{
+          s.user?.homeStop || "판교역"
+        }}) <span>›</span></RouterLink
+      >
       <p class="chips">
-        <button class="chip" @click="open = !open" :aria-expanded="open">
+        <span>{{
+          s.user?.workStop
+            ? [modes[s.user.transport], s.defaults.commute]
+                .filter(Boolean)
+                .join(" · ")
+            : "예시 동선"
+        }}</span><button
+          class="chip"
+          @click="open = !open"
+          :aria-expanded="open"
+        >
           가용 시간 {{ options.availableMin / 60 }}시간 · 조건 변경 ⌄
         </button>
       </p>
@@ -108,45 +102,47 @@ function choose(planId) {
           v-for="[n, label, icon] in batteries"
           :class="{ selected: s.battery === n }"
           :aria-pressed="s.battery === n"
-          @click="s.battery = n"
+          @click="
+            picked = true;
+            s.battery = n;
+          "
         >
           {{ label }} {{ icon }}
         </button>
       </div>
+      <div class="taste" aria-label="오늘의 취향">
+        <button
+          v-for="(label, k) in {
+            MIX: '알아서 조합',
+            FOOD: '밥·카페',
+            CULTURE: '볼거리',
+            OUTDOOR: '바람 쐬기',
+          }"
+          :key="k"
+          :aria-pressed="options.category === k"
+          @click="options.category = k"
+        >
+          {{ label }}
+        </button>
+      </div>
+      <small v-if="s.defaults.indoorFirst" class="rain">{{
+        s.defaults.forecast
+      }}</small>
       <form @submit.prevent="create">
-        <Options v-if="open" v-model="options" /><button
+        <Options v-if="open" hide-taste v-model="options" /><button
           class="primary full"
           :disabled="busy"
         >
           {{ busy ? "불러오는 중…" : "⚡ 오늘 퇴근길 코스 추천받기" }}
         </button>
       </form>
-      <p v-if="error && !result" class="error" role="alert">{{ error }}</p>
-    </section>
-    <section v-if="result" class="card recommendations" aria-labelledby="recommendation-title">
-      <h2 id="recommendation-title">{{ confirmedPlanId ? "확정한 코스" : "내 주변 추천 코스" }}</h2>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <p v-if="!picks.length" role="status">조건에 맞는 코스가 없어요. 활동이나 가용 시간을 바꿔 다시 찾아보세요.</p>
-      <div v-else class="recommendation-grid">
-        <article v-for="plan in displayedPlans" :key="plan.planId" class="recommendation-option">
-          <h3>{{ plan.summary }}</h3>
-          <p>약 {{ plan.totalMinutes }}분<span v-if="plan.estimatedHomeAt"> · {{ clock(plan.estimatedHomeAt) }} 귀가 예상</span></p>
-          <ol>
-            <li v-for="step in plan.steps" :key="step.stepNo">
-              {{ step.name }} <span>· {{ clock(step.arriveAt) }} 도착 예상</span>
-            </li>
-          </ol>
-          <button v-if="!confirmedPlanId" class="primary full" :disabled="busy" @click="choose(plan.planId)">
-            이 코스로 확정
-          </button>
-        </article>
-      </div>
     </section>
     <RouterLink class="card shortcut" to="/chat"
       ><span class="shortcut-icon">🤖</span>
       <div>
         <h2>AI 주말 코스 추천받기</h2>
-        <p>AI 빳대리와 대화하며 주말 나들이 코스를 준비해요.</p>
+        <p>주말 나들이 코스 AI 추천</p>
         <em>바로가기 →</em>
       </div></RouterLink
     >
@@ -154,28 +150,84 @@ function choose(planId) {
       ><span class="shortcut-icon">📊</span>
       <div>
         <h2>월간 충전 기록 조회</h2>
-        <p>이번 달 나의 퇴근길과 충전량을 돌아봐요.</p>
+        <p>
+          {{
+            stats.month?.visits
+              ? "이번 달 평균 충전량 +" +
+                stats.month.averageCharge +
+                "% · " +
+                stats.month.visits +
+                "회"
+              : "이번 달 충전 기록을 확인하세요."
+          }}
+        </p>
         <em>기록 보기 →</em>
       </div></RouterLink
     >
   </div>
+  <section class="featured">
+    <div class="listbar">
+      <h2>오늘 퇴근길 직장인 추천 충전소 ☕</h2>
+      <RouterLink class="text-btn" to="/explore">충전소 둘러보기 →</RouterLink>
+    </div>
+    <button
+      v-if="sample"
+      class="card spot"
+      @click="spot = !spot"
+      :aria-expanded="spot"
+    >
+      <img
+        :src="
+          sample?.source === 'DEMO'
+            ? '/images/bookshop.webp'
+            : '/images/' + (sample?.category || 'CAFE').toLowerCase() + '.webp'
+        "
+        alt="장소 유형 예시 이미지"
+      />
+      <div>
+        <h3>{{ sample?.name || "독립 서점 & 북카페 쉼표" }}</h3>
+        <p>
+          {{ sample?.region || "강남역" }} ·
+          {{
+            sample?.source === "KOPIS"
+              ? "KOPIS 공연"
+              : sample?.source === "TOUR"
+                ? "한국관광공사"
+                : sample?.source === "KAKAO"
+                  ? "카카오 로컬"
+                  : sample?.source === "DEMO"
+                    ? "조용한 휴식 · 북카페"
+                    : "관람 회차"
+          }}
+        </p>
+        <small v-if="stats.place?.reviews" class="score"
+          >★ {{ stats.place.rating }} · 공개 코스 평가
+          {{ stats.place.reviews }}건</small
+        ><small class="score" v-else>첫 평가를 기다리고 있어요</small>
+        <span class="tag">{{
+          sample?.source === "DEMO"
+            ? "퇴근 후 혼자 쉬기 좋아요"
+            : "수집한 장소 정보"
+        }}</span>
+      </div>
+      <b class="arrow">⌄</b>
+    </button>
+    <p v-if="!sample && s.catalog.live" class="card">
+      수집한 장소를 준비하고 있습니다. 충전소 둘러보기에서 수집 상태를
+      확인하세요.
+    </p>
+    <div v-if="spot && sample" class="card spot-details">
+      <b>{{ sample?.description || "책과 커피를 함께 즐기는 공간" }}</b>
+      <p>
+        예상 체류 {{ sample?.stayMin || 45 }}분 · 예상 비용
+        {{
+          sample.cost < 0 ? "확인 필요" : sample.cost.toLocaleString() + "원"
+        }}
+      </p>
+    </div>
+    <p class="note">
+      장소 이미지 예시 · 실제 연동 출처와 이동시간 기준은 코스 상세에서
+      확인하세요.
+    </p>
+  </section>
 </template>
-
-<style scoped>
-.recommendations { grid-column: 1 / -1; }
-.recommendation-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 1rem;
-}
-.recommendation-option {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid #ddd7cd;
-  border-radius: 1rem;
-  padding: 1rem;
-}
-.recommendation-option ol { padding-left: 1.25rem; }
-.recommendation-option li span { font-size: 0.875rem; }
-.recommendation-option button { margin-top: auto; }
-</style>

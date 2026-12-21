@@ -1,10 +1,11 @@
 <script setup>
 import { categories } from "./store";
+defineProps({ hideTaste: Boolean });
 const model = defineModel({ required: true });
 </script>
 <template>
   <div class="field-grid">
-    <label
+    <label v-if="!hideTaste"
       >오늘의 취향<select v-model="model.category">
         <option v-for="(label, k) in categories" :key="k" :value="k">
           {{ label }}
@@ -24,7 +25,9 @@ const model = defineModel({ required: true });
         v-model="model.budget"
         placeholder="제한 없음 · 원" /></label
     ><label
-      >출발 일시 (한국 시간)<input type="datetime-local" v-model="model.time"
+      >출발 일시 · 비우면 지금 출발 (한국 시간)<input
+        type="datetime-local"
+        v-model="model.time"
     /></label>
   </div>
 </template>

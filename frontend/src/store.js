@@ -19,7 +19,8 @@ export const batteries = [
   [50, "조금 지쳐요", "🌤️"],
   [20, "방전 직전!", "🪫"],
 ];
-export const amount = (n) => new Intl.NumberFormat("ko-KR").format(n) + "원";
+export const amount = (n) =>
+  n < 0 ? "비용 확인 필요" : new Intl.NumberFormat("ko-KR").format(n) + "원";
 export const seoulDate = () =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(
     new Date(),
@@ -33,7 +34,8 @@ export function clock(iso, offset = 0) {
   }).format(new Date(Date.parse(iso) + offset * 60000));
 }
 export const useApp = defineStore("planner", () => {
-  const user = ref(null),
+  const defaults = ref({}),
+    user = ref(null),
     token = ref(""),
     ready = ref(false),
     notice = ref(""),
@@ -49,7 +51,7 @@ export const useApp = defineStore("planner", () => {
     user.value = data?.user ?? null;
     token.value = data?.accessToken ?? "";
   }
-  async function raw(path, method, body, headers) {
+  async function raw(path, method, body, requestKey) {
     let res;
     try {
       res = await fetch("/api/v1" + path, {
@@ -58,8 +60,8 @@ export const useApp = defineStore("planner", () => {
         headers: {
           "Content-Type": "application/json",
           "X-Bbattery": "web",
+          ...(requestKey ? { "Idempotency-Key": requestKey } : {}),
           ...(token.value ? { Authorization: "Bearer " + token.value } : {}),
-          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -86,10 +88,7 @@ export const useApp = defineStore("planner", () => {
   }
   async function refresh() {
     refreshPending ??= raw("/auth/refresh", "POST")
-      .then(async (data) => {
-        token.value = data.accessToken;
-        if (!user.value) user.value = await raw("/users/me", "GET");
-      })
+      .then(session)
       .catch((e) => {
         if (e.status === 401) session(null);
         throw e;
@@ -97,15 +96,39 @@ export const useApp = defineStore("planner", () => {
       .finally(() => (refreshPending = null));
     return refreshPending;
   }
-  async function api(path, method = "GET", body, headers) {
+  const pending = new Map();
+  async function api(path, method = "GET", body) {
+    const fingerprint = method + " " + path + " " + JSON.stringify(body);
+    const once =
+      (method === "POST" || method === "PATCH") &&
+      /^\/(plans|recommendations|chats)/.test(path);
+    if (once && pending.has(fingerprint)) return pending.get(fingerprint);
+    const key = once
+      ? crypto.randomUUID?.() ||
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("")
+      : null;
+    const execute = async () => {
+      try {
+        return await raw(path, method, body, key);
+      } catch (e) {
+        if (e.status !== 401 || !token.value || path.startsWith("/auth/"))
+          throw e;
+        await refresh();
+        return raw(path, method, body, key);
+      }
+    };
+    const task = execute();
+    if (once) pending.set(fingerprint, task);
     try {
-      return await raw(path, method, body, headers);
-    } catch (e) {
-      if (e.status !== 401 || !token.value || path.startsWith("/auth/"))
-        throw e;
-      await refresh();
-      return raw(path, method, body, headers);
+      return await task;
+    } finally {
+      if (once) pending.delete(fingerprint);
     }
+  }
+  async function loadDefaults() {
+    defaults.value = await api("/recommendations/defaults");
   }
   async function init() {
     try {
@@ -120,6 +143,8 @@ export const useApp = defineStore("planner", () => {
     if (!catalog.value.places.length) catalog.value = await api("/catalog");
   }
   return {
+    defaults,
+    loadDefaults,
     user,
     token,
     ready,

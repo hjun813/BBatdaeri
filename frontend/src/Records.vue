@@ -19,7 +19,7 @@ const cells = computed(() => {
     ),
   ];
 });
-const percent = (r) => [20, 28, 35, 43, 50][r - 1];
+
 const filtered = computed(() =>
   items.value.filter(
     (p) =>
@@ -74,8 +74,9 @@ function move(delta) {
         </button>
       </div>
       <div class="calendar">
-        <b v-for="d in '일월화수목금토'">{{ d }}</b
-        ><template v-for="(d, i) in cells" :key="i"
+        <b v-for="d in '일월화수목금토'">{{ d }}</b><template
+          v-for="(d, i) in cells"
+          :key="i"
           ><button
             v-if="d"
             @click="selected = selected === d ? '' : d"
@@ -86,7 +87,14 @@ function move(delta) {
           >
             {{ +d.slice(-2)
             }}<small v-if="logs.some((l) => l.visitDate === d)"
-              >충전</small
+              >+{{
+                Math.round(
+                  logs
+                    .filter((l) => l.visitDate === d)
+                    .reduce((sum, l) => sum + Number(l.chargedPercent), 0) /
+                    logs.filter((l) => l.visitDate === d).length,
+                )
+              }}%</small
             ></button
           ><span v-else></span
         ></template>
@@ -96,7 +104,8 @@ function move(delta) {
         {{
           logs.length
             ? Math.round(
-                logs.reduce((n, l) => n + percent(l.rating), 0) / logs.length,
+                logs.reduce((n, l) => n + Number(l.chargedPercent), 0) /
+                  logs.length,
               )
             : 0
         }}%

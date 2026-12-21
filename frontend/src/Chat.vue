@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, nextTick } from "vue";
+import { ref, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useApp, useAction } from "./store";
 import ChatCourse from "./ChatCourse.vue";
@@ -24,8 +24,71 @@ async function scroll() {
     behavior: "smooth",
   });
 }
+function age(t) {
+  const days = Math.floor((Date.now() / 1000 - t) / 86400);
+  return days === 0 ? "오늘" : days === 1 ? "어제" : days + "일 전";
+}
+const upload = ref(null),
+  listening = ref(false);
+let speech;
+function dictate() {
+  if (listening.value) {
+    speech?.stop();
+    return;
+  }
+  const Recognition =
+    window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    error.value =
+      "이 브라우저는 음성 인식을 지원하지 않아요. 직접 입력해 주세요.";
+    return;
+  }
+  speech = new Recognition();
+  speech.lang = "ko-KR";
+  speech.onresult = (e) => {
+    text.value = (text.value + " " + e.results[0][0].transcript)
+      .trim()
+      .slice(0, 1200);
+  };
+  speech.onerror = () => {
+    error.value = "음성 인식을 사용할 수 없습니다. 마이크 권한을 확인하세요.";
+  };
+  speech.onend = () => {
+    listening.value = false;
+  };
+  try {
+    error.value = "";
+    speech.start();
+    listening.value = true;
+  } catch {
+    error.value = "음성 인식을 시작하지 못했어요.";
+  }
+}
+onBeforeUnmount(() => speech?.abort());
+async function attach(e) {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (!/\.(txt|md)$/i.test(file.name) || file.size > 4800) {
+    error.value = "1,200자 이내의 TXT 또는 MD 메모를 선택해 주세요.";
+    return;
+  }
+  try {
+    const value = await file.text();
+    if (value.length + text.value.length + 1 > 1200) {
+      error.value = "첨부를 포함해 1,200자 이내로 줄여 주세요.";
+      return;
+    }
+    error.value = "";
+    text.value = (text.value + " " + value).trim();
+  } catch {
+    error.value = "파일을 읽지 못했습니다.";
+  }
+}
 function choose(id) {
   run(async () => {
+    messages.value = [];
+    active.value = null;
     messages.value = await s.api("/chats/" + id);
     active.value = id;
     text.value = "";
@@ -74,7 +137,8 @@ function send() {
         :class="{ selected: active === c.id }"
         @click="choose(c.id)"
       >
-        ◌ &nbsp; {{ c.title }}
+        ◌ &nbsp; {{ c.title
+        }}<small v-if="c.createdAt">{{ age(c.createdAt) }}</small>
       </button>
     </aside>
     <section class="card chat">
@@ -100,8 +164,19 @@ function send() {
               : "이번 주말엔 어떤 충전이 필요하세요? 방문할 날짜, 지역과 원하는 활동을 알려주세요."
           }}
         </div>
-        <div v-for="(m, i) in messages" :key="i" :class="['bubble', m.role]">
-          {{ m.body }}<ChatCourse v-if="m.planId" :id="m.planId" />
+        <div
+          v-for="(m, i) in messages"
+          :key="[active, i, m.planId].join('/')"
+          :class="['bubble', m.role]"
+        >
+          {{ m.body
+          }}<ChatCourse
+            v-if="m.planId"
+            :key="m.planId"
+            :id="m.planId"
+            :version="m.planVersion"
+            :blocked="busy"
+          />
         </div>
         <p v-if="busy" class="note" role="status">불러오는 중…</p>
       </div>
@@ -110,14 +185,61 @@ function send() {
         <div class="prompts">
           <button
             v-for="q in route.query.plan
-              ? ['두 번째 장소를 카페로 바꿔줘', '걷는 시간을 줄여줘']
-              : ['토요일 성수에서 전시와 카페', '일요일 강남에서 가벼운 산책']"
+              ? [
+                  '두 번째 장소를 카페로 바꿔줘',
+                  '걷는 시간을 줄여줘',
+                  '첫 번째만 식당으로 바꿔줘',
+                ]
+              : messages.length
+                ? [
+                    '감성 카페도 추가해줘',
+                    '다른 식당으로 교체',
+                    '예산 5만 원 이내로 맞춰줘',
+                  ]
+                : [
+                    '토요일 성수에서 전시와 카페',
+                    '일요일 강남에서 가벼운 산책',
+                    '주말 실내 데이트',
+                  ]"
             @click="text = q"
           >
             {{ q }}
           </button>
         </div>
+        <input
+          type="file"
+          hidden
+          ref="upload"
+          accept=".txt,.md"
+          @change="attach"
+        />
         <form @submit.prevent="send">
+          <button
+            type="button"
+            class="iconbtn"
+            title="텍스트 메모 첨부"
+            aria-label="텍스트 메모 첨부"
+            @click="upload.click()"
+          >
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4.5 4.5 0 1 1 6.4 6.4l-9 9a2.3 2.3 0 1 1-3.3-3.3L15 5"
+              />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="iconbtn"
+            aria-label="음성 입력"
+            title="브라우저 음성 입력"
+            :aria-pressed="listening"
+            @click="dictate"
+          >
+            <svg viewBox="0 0 24 24">
+              <rect x="9" y="2" width="6" height="13" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0M12 18v4" />
+            </svg>
+          </button>
           <input
             v-model="text"
             required
@@ -132,7 +254,10 @@ function send() {
             ➜
           </button>
         </form>
-        <small>입력한 대화와 시범 장소 후보를 AI에 전송합니다.</small>
+        <small
+          >메모와 음성 입력을 확인하세요. 대화와 장소 후보가 AI에
+          전달됩니다.</small
+        >
       </div>
     </section>
   </div>
