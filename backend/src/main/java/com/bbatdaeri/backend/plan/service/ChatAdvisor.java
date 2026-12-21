@@ -82,7 +82,7 @@ class ChatAdvisor {
                             {
                               "action": "RECOMMEND" 또는 "CHAT_ONLY",
                               "areaHint": "서울 동네/구/시군구 이름 (예: 성수, 강남, 잠실, 홍대, 종로, 여의도, 명동, 용산, 부산 해운대구 등. 언급 없거나 기존 유지면 null)",
-                              "categories": ["FOOD","CULTURE","OUTDOOR","ATTRACTION","SHOPPING","MOVIE","PERFORMANCE"] 중 해당하는 것들 (언급 없으면 []),
+                              "categories": ["FOOD","RESTAURANT","CAFE","CULTURE","OUTDOOR","ATTRACTION","SHOPPING","MOVIE","PERFORMANCE"] 중 해당하는 것들 (언급 없으면 []),
                               "additiveCategories": true 또는 false (기존 코스에 '~도 넣어줘/추가해줘'면 true, 아예 다른 테마로 바꾸면 false),
                               "replaceStep": 교체할 기존 스텝 번호(1부터 시작, 특정 장소만 바꾸는 요청이 아니면 null),
                               "availableMinutes": 총 원하는 시간(분, 예: 반나절=240, 4시간=240, 2시간=120, 언급 없으면 null),
@@ -93,6 +93,7 @@ class ChatAdvisor {
                             규칙:
                             - 단순 인사, 고민 상담, 두 동네 비교 질문("강남 vs 성수 어디가 나아?")처럼 아직 코스 생성이 불필요한 대화는 "CHAT_ONLY"로 하세요.
                             - 코스 추천, 장소 추가/교체, 시간/동네 변경, "피곤한데 쉴 곳", "쇼핑하고 싶어" 등 장소를 찾아야 하는 요청은 반드시 "RECOMMEND"로 하세요.
+                            - 식당이나 식사는 RESTAURANT, 카페·디저트·베이커리는 CAFE입니다. "음식점 - 카페 코스"는 ["RESTAURANT","CAFE"]이며, FOOD는 세부 유형이 지정되지 않은 경우에 사용하세요.
                             - 사용자가 "한적하고 힙한 동네"처럼 추상적으로 말하면 어울리는 실제 서울 동네(예: 성수, 연남, 서촌 등)를 areaHint에 추론해 넣으세요.
                             """),
                     Map.of("role", "user", "content", json.writeValueAsString(ctx)));
@@ -106,7 +107,7 @@ class ChatAdvisor {
             if (n.path("categories").isArray()) {
                 for (JsonNode c : n.path("categories")) {
                     String v = c.asText("").strip().toUpperCase();
-                    if (List.of("FOOD", "CULTURE", "OUTDOOR", "ATTRACTION", "SHOPPING", "MOVIE", "PERFORMANCE").contains(v)) {
+                    if (List.of("FOOD", "RESTAURANT", "CAFE", "CULTURE", "OUTDOOR", "ATTRACTION", "SHOPPING", "MOVIE", "PERFORMANCE").contains(v)) {
                         cats.add(v);
                     }
                 }

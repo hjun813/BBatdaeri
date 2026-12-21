@@ -47,7 +47,12 @@ public class RecommendationService {
     }
 
     List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base) {
-        return recommend(conditions, origin, returnTo, base, 8, false, Set.of());
+        return recommendReplacement(conditions, origin, returnTo, base, Set.of());
+    }
+
+    List<Plan> recommendReplacement(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
+                                    Set<String> shownPlaces) {
+        return recommend(conditions, origin, returnTo, base, 8, false, Set.of(), shownPlaces);
     }
 
     List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo, int count) {
@@ -56,13 +61,15 @@ public class RecommendationService {
 
     List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo,
                                          int count, Set<String> recentPlaceIds) {
-        return recommend(conditions, origin, returnTo, null, count, count > 1, recentPlaceIds);
+        return recommend(conditions, origin, returnTo, null, count, count > 1, recentPlaceIds, Set.of());
     }
 
     private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
-                                 int limit, boolean diversify, Set<String> recentPlaceIds) {
+                                 int limit, boolean diversify, Set<String> recentPlaceIds, Set<String> shownPlaces) {
         int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
         boolean afterWork = origin != null;
+        boolean mealAndCafe = conditions.categories() != null
+                && conditions.categories().containsAll(List.of(Category.RESTAURANT.name(), Category.CAFE.name()));
         boolean hasFixedShow = conditions.categories() != null
                 && (conditions.categories().contains(Category.MOVIE.name())
                     || conditions.categories().contains(Category.PERFORMANCE.name()));
@@ -73,7 +80,7 @@ public class RecommendationService {
             for (String cat : conditions.categories()) {
                 for (Candidate c : plans.candidates(conditions.areaCode(),
                         origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
-                        List.of(cat), conditions.avoidCategory())) {
+                        List.of(cat), conditions.avoidCategory(), shownPlaces)) {
                     balanced.putIfAbsent(c.placeId(), c);
                 }
             }
@@ -81,16 +88,16 @@ public class RecommendationService {
         } else {
             candidates = plans.candidates(conditions.areaCode(),
                     origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
-                    conditions.categories(), conditions.avoidCategory());
+                    conditions.categories(), conditions.avoidCategory(), shownPlaces);
         }
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
         List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
         if (afterWork && stops == 2 && (conditions.categories() == null || conditions.categories().isEmpty())) {
             // Search both groups so nearby restaurants cannot fill the entire SQL candidate limit.
             List<Candidate> meals = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
-                    List.of(Category.FOOD.name()), conditions.avoidCategory());
+                    List.of(Category.FOOD.name()), conditions.avoidCategory(), shownPlaces);
             List<Candidate> sights = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
-                    List.of(Category.CULTURE.name(), Category.ATTRACTION.name(), Category.OUTDOOR.name()), conditions.avoidCategory());
+                    List.of(Category.CULTURE.name(), Category.ATTRACTION.name(), Category.OUTDOOR.name()), conditions.avoidCategory(), shownPlaces);
             var known = candidates.stream().map(Candidate::placeId).collect(Collectors.toSet());
             Stream.concat(meals.stream(), sights.stream()).filter(place -> known.add(place.placeId()))
                     .map(Visit::regular).forEach(available::add);
@@ -109,6 +116,7 @@ public class RecommendationService {
             }
         }
         List<Visit> nearby = available.stream()
+                .filter(visit -> !shownPlaces.contains(visit.place().placeId()))
                 .filter(visit -> origin == null || distance(origin, coordinate(visit.place())) <= radius).toList();
         Map<String, List<PlaceHours>> hours = new HashMap<>();
         List<Plan> options = new ArrayList<>();
@@ -119,8 +127,10 @@ public class RecommendationService {
                 add(options, List.of(first), conditions, origin, returnTo, base, hours);
                 if (stops >= 2) {
                     for (Visit second : nearby) {
-                        if (!first.key().equals(second.key())
-                                && (!afterWork || hasFixedShow || isDinnerThenSight(first, second))) {
+                        boolean validPair = mealAndCafe
+                                ? matches(first, Category.RESTAURANT.name()) && matches(second, Category.CAFE.name())
+                                : !afterWork || hasFixedShow || isDinnerThenSight(first, second);
+                        if (validPair && !first.key().equals(second.key())) {
                             add(options, List.of(first, second), conditions, origin, returnTo, base, hours);
                         }
                     }
@@ -375,7 +385,8 @@ public class RecommendationService {
                         ? "퇴근 후 바로 입장 가능한 상영 회차에 맞춰 골랐어요. 팝콘과 함께 머리를 비워보세요."
                         : "퇴근 시간에 딱 맞는 공연 회차예요. 이동 부담 없이 문화생활로 하루를 마무리해 보세요.";
             }
-            steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), place.category(), place.latitude(),
+            String category = matches(visit, Category.CAFE.name()) ? Category.CAFE.name() : place.category();
+            steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), category, place.latitude(),
                     place.longitude(), clock, leaving, travel, reason, session == null ? null : session.info()));
             previous = point;
             clock = leaving;

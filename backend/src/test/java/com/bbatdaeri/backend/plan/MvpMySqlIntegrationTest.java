@@ -182,14 +182,73 @@ class MvpMySqlIntegrationTest {
     }
 
     @Test
+    void chatPairsARestaurantWithACafeAndKeepsTheRequestedTypesWhenNoneFit() throws Exception {
+        String prefix = "cafe-" + UUID.randomUUID();
+        String restaurant = prefix + "-meal";
+        String otherRestaurant = prefix + "-other";
+        String cafe = prefix + "-cafe";
+        database.update("""
+                INSERT INTO places (place_id, source_type, external_id, name, category, area_code, latitude, longitude,
+                                    expected_stay_min, food_type)
+                VALUES (?, 'TEST', ?, '첫 식당', 'FOOD', 'KR_99999', 35.1790, 129.0700, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '두 번째 식당', 'FOOD', 'KR_99999', 35.1790, 129.0695, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '디저트 카페', 'FOOD', 'KR_99999', 35.1790, 129.0720, 40, 'CAFE')
+                """, restaurant, restaurant, otherRestaurant, otherRestaurant, cafe, cafe);
+
+        Session owner = signupAndLogin();
+        String origin = "\"origin\":{\"latitude\":35.1790,\"longitude\":129.0700}";
+        var initial = read(send(post(PLANS), owner, """
+                {"contextType":"AFTER_WORK","fatigueLevel":"MEDIUM","preferredCategories":["RESTAURANT"],
+                 "maxStops":1,"visitAt":"2027-01-08T14:00:00+09:00","availableMinutes":90,%s}
+                """.formatted(origin), "initial-meal", 201));
+        assertEquals("PLAN_READY", initial.path("outcome").asText());
+        String path = PLANS + "/" + initial.path("requestId").asText();
+        String message = """
+                {"text":"음식점 - 카페 코스로 2시간 일정짜줘","basePlanId":"%s",%s}
+                """.formatted(initial.at("/plan/planId").asText(), origin);
+        var response = read(send(post(path + "/messages"), owner, message, "meal-with-cafe", 200));
+        assertEquals("PLAN_READY", response.path("outcome").asText());
+        assertEquals(2, response.at("/plan/steps").size());
+        assertEquals(restaurant, response.at("/plan/steps/0/placeId").asText());
+        assertEquals(cafe, response.at("/plan/steps/1/placeId").asText());
+        assertEquals("CAFE", response.at("/plan/steps/1/category").asText());
+
+        String planId = response.at("/plan/planId").asText();
+        mvc.perform(get(path + "/versions/" + planId).header("Authorization", bearer(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.steps[1].category").value("CAFE"));
+
+        var weekend = read(send(post(PLANS), owner, "{\"contextType\":\"WEEKEND\"}", "weekend-cafe", 201));
+        String weekendPath = PLANS + "/" + weekend.path("requestId").asText() + "/messages";
+        var weekendReply = read(send(post(weekendPath), owner, """
+                {"text":"KR_99999 2027-01-09 오후 2시에 음식점 - 카페 코스로 2시간 일정짜줘"}
+                """, "weekend-meal-with-cafe", 200));
+        assertEquals("PLAN_READY", weekendReply.path("outcome").asText());
+        assertEquals(restaurant, weekendReply.at("/plan/steps/0/placeId").asText());
+        assertEquals(cafe, weekendReply.at("/plan/steps/1/placeId").asText());
+
+        var dessertReply = read(send(post(weekendPath), owner, "{\"text\":\"디저트 가게 하나만 추천해줘\"}",
+                "weekend-dessert", 200));
+        assertEquals("PLAN_READY", dessertReply.path("outcome").asText());
+        assertEquals(1, dessertReply.at("/plan/steps").size());
+        assertEquals(cafe, dessertReply.at("/plan/steps/0/placeId").asText());
+
+        database.update("UPDATE places SET is_active = FALSE WHERE place_id = ?", cafe);
+        var noMatch = read(send(post(path + "/messages"), owner, message, "meal-without-cafe", 200));
+        assertEquals("NO_MATCH", noMatch.path("outcome").asText());
+    }
+
+    @Test
     void changesOnlyTheRestaurantAndKeepsChatAndCompletedCalendarHistory() throws Exception {
         String prefix = "history-" + UUID.randomUUID();
         database.update("""
                 INSERT INTO places (place_id, source_type, external_id, name, category, latitude, longitude, expected_stay_min, food_type)
                 VALUES (?, 'TEST', ?, '첫 식당', 'FOOD', 35.15990, 129.16080, 45, 'RESTAURANT'),
                        (?, 'TEST', ?, '다른 식당', 'FOOD', 35.16100, 129.16080, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '세 번째 식당', 'FOOD', 35.16140, 129.16100, 45, 'RESTAURANT'),
                        (?, 'TEST', ?, '전시 장소', 'CULTURE', 35.16050, 129.16200, 60, NULL)
-                """, prefix + "-a", prefix + "-a", prefix + "-b", prefix + "-b", prefix + "-c", prefix + "-c");
+                """, prefix + "-a", prefix + "-a", prefix + "-b", prefix + "-b",
+                prefix + "-d", prefix + "-d", prefix + "-c", prefix + "-c");
 
         Session owner = signupAndLogin();
         Session other = signupAndLogin();
@@ -229,6 +288,12 @@ class MvpMySqlIntegrationTest {
                 """.formatted(originalId, route), "direct-swap", 200));
         assertEquals("PLAN_READY", direct.path("outcome").asText());
         assertOnlySwapped(original, direct.at("/plan/steps"), meal, fixed);
+        assertNotEquals(reply.at("/plan/steps").get(meal).path("placeId"),
+                direct.at("/plan/steps").get(meal).path("placeId"));
+        var exhausted = read(send(post(path + "/steps/" + (meal + 1) + "/swap"), owner, """
+                {"basePlanId":"%s",%s}
+                """.formatted(direct.at("/plan/planId").asText(), route), "swap-exhausted", 200));
+        assertEquals("NO_MATCH", exhausted.path("outcome").asText());
 
         mvc.perform(get(path + "/versions/" + originalId).header("Authorization", bearer(other))).andExpect(status().isNotFound());
         mvc.perform(get(path + "/messages").header("Authorization", bearer(other))).andExpect(status().isNotFound());

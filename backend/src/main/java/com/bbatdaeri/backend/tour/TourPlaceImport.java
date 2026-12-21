@@ -12,12 +12,15 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 class TourPlaceImport {
     private static final int PAGE_SIZE = 1000;
     private static final DateTimeFormatter MODIFIED = DateTimeFormatter.ofPattern("uuuuMMddHHmmss");
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final Pattern MEDICAL_NAME = Pattern.compile(
+            "(병원|의원|보건소|보건지소|치과|성형외과|피부과|약국)([\\p{P}\\s]|$)");
     private final TourApiClient api;
     private final TourPlaceMapper places;
     private final TourRegionMapper regions;
@@ -70,7 +73,8 @@ class TourPlaceImport {
         String id = item.path("contentid").asText().strip();
         String name = HtmlUtils.htmlUnescape(item.path("title").asText()).strip();
         if (!id.matches("[0-9]{1,30}") || name.isBlank() || name.codePointCount(0, name.length()) > 160
-                || item.path("contenttypeid").asInt(-1) != type.contentTypeId()) {
+                || item.path("contenttypeid").asInt(-1) != type.contentTypeId()
+                || (type == PlaceType.SHOPPING && MEDICAL_NAME.matcher(name).find())) {
             return null;
         }
         String province = item.path("lDongRegnCd").asText().strip();

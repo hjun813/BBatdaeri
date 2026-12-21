@@ -193,7 +193,8 @@ public class PlanService {
             Conditions saved = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
             RouteInput route = route(userId, input.origin(), input.returnTo(), false);
             Conditions proposed = replacement(saved, List.of(category), stepNo, base.steps().size());
-            Plan revised = first(recommendations.recommend(proposed, route.origin(), route.returnTo(), base));
+            Plan revised = first(recommendations.recommendReplacement(proposed, route.origin(), route.returnTo(),
+                    base, mapper.shownPlaces(requestId, stepNo)));
             if (revised == null) {
                 return new RequestResult(requestId, current, Outcome.NO_MATCH, saved, null);
             }
@@ -281,12 +282,24 @@ public class PlanService {
             }
             List<String> mergedCats = next.categories();
             if (!intent.categories().isEmpty()) {
+                var intentCategories = new java.util.LinkedHashSet<>(intent.categories());
+                if (intentCategories.contains(Category.FOOD.name())
+                        && !intentCategories.contains(Category.RESTAURANT.name())
+                        && !intentCategories.contains(Category.CAFE.name())) {
+                    var foodTypes = next.categories().stream()
+                            .filter(category -> category.equals(Category.RESTAURANT.name()) || category.equals(Category.CAFE.name()))
+                            .toList();
+                    if (!foodTypes.isEmpty()) {
+                        intentCategories.remove(Category.FOOD.name());
+                        intentCategories.addAll(foodTypes);
+                    }
+                }
                 if (intent.additiveCategories() && previous.categories() != null && !previous.categories().isEmpty()) {
                     var set = new java.util.LinkedHashSet<String>(previous.categories());
-                    set.addAll(intent.categories());
+                    set.addAll(intentCategories);
                     mergedCats = List.copyOf(set);
                 } else {
-                    mergedCats = intent.categories();
+                    mergedCats = List.copyOf(intentCategories);
                 }
             }
             Integer mergedReplace = next.replaceStep() != null ? next.replaceStep()
@@ -310,7 +323,7 @@ public class PlanService {
             next = new Conditions(next.fatigueLevel(), mergedArea, mergedVisit, next.transport(),
                     mergedWindow, next.budgetLimitKrw(), mergedCats, mergedReplace, mergedStops, next.avoidCategory());
         }
-        if (base != null && next.replaceStep() == null && chat.describesChange(input.text())) {
+        if (base != null && next.replaceStep() == null && chat.describesReplacement(input.text())) {
             Integer byName = chat.mentionedStep(input.text(), base);
             if (byName != null) {
                 next = replacement(next, next.categories(), byName, base.steps().size());
@@ -388,7 +401,9 @@ public class PlanService {
         Plan basePlan = base;
         List<Plan> options = recommendations.recommend(next, weekend ? null : route.origin(),
                 weekend ? null : route.returnTo(), base);
-        if (options.isEmpty() && next.categories() != null && !next.categories().isEmpty()) {
+        if (options.isEmpty() && next.categories() != null && !next.categories().isEmpty()
+                && !next.categories().contains(Category.CAFE.name())
+                && !next.categories().contains(Category.RESTAURANT.name())) {
             Conditions relaxed = new Conditions(next.fatigueLevel(), next.areaCode(), next.visitAt(),
                     next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
                     List.of(), next.replaceStep(), next.maxStops(), next.avoidCategory());

@@ -35,8 +35,15 @@ class ChatConditions {
         String text = input.text().strip();
         String lower = text.toLowerCase(Locale.ROOT);
         List<String> categories = new ArrayList<>();
-        if (mentions(lower, "카페", "커피", "식당", "음식점", "식사", "맛집", "디저트", "혼밥", "국밥", "브런치", "저녁", "점심", "미식", "cafe", "food")) {
-            categories.add("FOOD");
+        if (mentions(lower, "식당", "음식점", "식사", "맛집", "밥집", "혼밥", "국밥", "restaurant")) {
+            categories.add(Category.RESTAURANT.name());
+        }
+        if (mentions(lower, "카페", "커피", "디저트", "베이커리", "빵집", "제과", "cafe", "café", "dessert", "bakery")) {
+            categories.add(Category.CAFE.name());
+        }
+        boolean mealAndCafe = categories.containsAll(List.of(Category.RESTAURANT.name(), Category.CAFE.name()));
+        if (categories.isEmpty() && mentions(lower, "브런치", "저녁", "점심", "미식", "food")) {
+            categories.add(Category.FOOD.name());
         }
         if (mentions(lower, "쇼핑", "백화점", "아울렛", "편집샵", "소품", "면세점", "몰링", "쇼핑몰", "시장", "shopping", "mall")) {
             categories.add("SHOPPING");
@@ -86,6 +93,8 @@ class ChatConditions {
             stops = 3;
         } else if (mentions(lower, "네 곳", "네곳", "4곳", "4개 장소")) {
             stops = 4;
+        } else if (mealAndCafe && (stops == null || stops < 2)) {
+            stops = 2;
         }
         Integer window = old.availableMinutes();
         var duration = WINDOW.matcher(lower);
@@ -120,7 +129,7 @@ class ChatConditions {
     }
 
     Category namedReplacement(String text) {
-        if (!describesChange(text)) {
+        if (!describesReplacement(text)) {
             return null;
         }
         String compact = text.replaceAll("\\s+", "");
@@ -134,7 +143,11 @@ class ChatConditions {
     }
 
     boolean describesChange(String text) {
-        return mentions(text, "바꿔", "다른", "대신", "변경", "교체", "보다", "말고", "빼고", "제외", "싫어", "추천해", "replace", "change");
+        return describesReplacement(text) || mentions(text, "추천해");
+    }
+
+    boolean describesReplacement(String text) {
+        return mentions(text, "바꿔", "다른", "대신", "변경", "교체", "보다", "말고", "빼고", "제외", "싫어", "replace", "change");
     }
 
     Integer mentionedStep(String text, Plan base) {

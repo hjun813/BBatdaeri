@@ -211,12 +211,15 @@ function edit() {
 function swap(stepNo) {
   run(async () => {
     const trip = await s.tripFor(id, departureSource);
-    await applyRecommendation(
-      await s.api(base + "/steps/" + stepNo + "/swap", "POST", {
-        basePlanId: selected.value.planId,
-        ...trip,
-      }),
-    );
+    const result = await s.api(base + "/steps/" + stepNo + "/swap", "POST", {
+      basePlanId: selected.value.planId,
+      ...trip,
+    });
+    if (result.outcome === "NO_MATCH") {
+      s.notify("이 조건에서 아직 보여드리지 않은 대체 장소가 없어요.");
+      return;
+    }
+    await applyRecommendation(result);
   });
 }
 

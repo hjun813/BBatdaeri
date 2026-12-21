@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.*;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 @Mapper
 public interface PlanMapper {
@@ -76,6 +77,13 @@ public interface PlanMapper {
     @Select("SELECT constraints_snapshot FROM plans WHERE request_id = #{requestId} AND plan_id = #{planId}")
     String planConditions(@Param("requestId") String requestId, @Param("planId") String planId);
 
+    @Select("""
+            SELECT DISTINCT s.place_id FROM plan_steps s
+            JOIN plans p ON p.plan_id = s.plan_id
+            WHERE p.request_id = #{requestId} AND s.step_no = #{stepNo}
+            """)
+    Set<String> shownPlaces(@Param("requestId") String requestId, @Param("stepNo") int stepNo);
+
     @Insert("""
             INSERT INTO plans (plan_id, request_id, parent_plan_id, constraints_snapshot, summary, total_min,
                                extra_travel_min, return_travel_min, estimated_home_at, estimated_cost)
@@ -96,7 +104,8 @@ public interface PlanMapper {
                     @Param("sessionId") String sessionId, @Param("eventTitle") String eventTitle);
 
     @Select("""
-            SELECT s.step_no, s.place_id, COALESCE(s.event_title, p.name) AS name, p.category, p.latitude, p.longitude,
+            SELECT s.step_no, s.place_id, COALESCE(s.event_title, p.name) AS name,
+                   CASE WHEN p.food_type = 'CAFE' THEN 'CAFE' ELSE p.category END AS category, p.latitude, p.longitude,
                    s.arrive_at, s.leave_at, s.travel_min_from_prev, s.recommendation_reason, s.event_session_id,
                    p.image_url
             FROM plan_steps s
@@ -162,6 +171,10 @@ public interface PlanMapper {
             <if test="avoid != null">
                 AND category &lt;&gt; #{avoid} AND (food_type IS NULL OR food_type &lt;&gt; #{avoid})
             </if>
+            <if test="excluded != null and !excluded.isEmpty()">
+                AND place_id NOT IN
+                <foreach collection="excluded" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </if>
             <if test="lat != null">
                 ORDER BY POW(latitude - #{lat}, 2)
                     + POW(LEAST(ABS(longitude - #{lon}), 360 - ABS(longitude - #{lon})), 2)
@@ -172,7 +185,8 @@ public interface PlanMapper {
             </script>
             """)
     List<Candidate> candidates(@Param("area") String area, @Param("lat") Double latitude, @Param("lon") Double longitude,
-                               @Param("categories") List<String> categories, @Param("avoid") Category avoid);
+                               @Param("categories") List<String> categories, @Param("avoid") Category avoid,
+                               @Param("excluded") Set<String> excluded);
 
     @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
     Candidate candidate(String id);
