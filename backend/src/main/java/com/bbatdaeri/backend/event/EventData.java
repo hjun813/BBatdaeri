@@ -16,7 +16,7 @@ public final class EventData {
 
     public enum Kind { MOVIE, PERFORMANCE }
     public enum Status { ACTIVE, CANCELED, STALE, STARTED }
-    enum Source { CURATED, KOPIS }
+    enum Source { CURATED, KOPIS, KOFA }
 
     public record Session(String sessionId, Kind kind, String title, String posterUrl, String placeId, String venueName,
                           String areaCode, double latitude, double longitude, LocalDateTime startsAt,

@@ -46,6 +46,18 @@ class EventImport {
     }
 
     @Transactional
+    public int kofa(List<Input> entries, LocalDateTime fresh) {
+        int count = 0;
+        for (var entry : entries) {
+            if (valid(entry)) {
+                write(Source.KOFA, entry, fresh, null);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    @Transactional
     public int kopis(List<PerformanceUpdate> updates, LocalDateTime from, LocalDateTime until, LocalDateTime fresh) {
         int count = 0;
         for (var update : updates) {

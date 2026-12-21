@@ -74,7 +74,7 @@ const commuteBadge = computed(() => {
 
 const nav = [
   { path: "/", label: "홈 · 탐색", mobileLabel: "탐색", icon: Home },
-  { path: "/chat", label: "AI 주말 코스", mobileLabel: "AI 코스", icon: Sparkles },
+  { path: "/chat", label: "AI 채팅", mobileLabel: "AI 채팅", icon: Sparkles },
   { path: "/records", label: "월간 충전 기록", mobileLabel: "충전 기록", icon: CalendarDays },
   { path: "/explore", label: "영화·공연", mobileLabel: "영화·공연", icon: Clapperboard },
   { path: "/commute", label: "출퇴근 동선", mobileLabel: "동선", icon: ArrowLeftRight },
@@ -150,10 +150,10 @@ const nav = [
         <RouterLink
           to="/chat"
           class="rail-cta-btn"
-          :title="collapsed ? '새 주말 코스' : undefined"
+          :title="collapsed ? '새 AI 채팅' : undefined"
         >
           <Plus :size="16" :stroke-width="2.2" />
-          <span v-if="!collapsed">새 주말 코스</span>
+          <span v-if="!collapsed">새 AI 채팅</span>
         </RouterLink>
       </div>
 

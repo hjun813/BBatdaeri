@@ -1,25 +1,50 @@
 package com.bbatdaeri.backend.event;
 
+import com.bbatdaeri.backend.event.EventData.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 @RestController
 public class MovieGuideController {
     static final String KOFA = "https://www.koreafilm.or.kr/cinematheque/schedule";
     static final String MEGA = "https://www.megabox.co.kr/";
+    private static final Venue KOFA_VENUE = new Venue(
+            "kofa-cinematheque", "한국영상자료원 시네마테크KOFA", "KR_11440", 37.5774, 126.8899);
+    private static final int DEFAULT_FILM_MINUTES = 110;
     public record Film(String title, String posterUrl, String url) {}
     public record Screening(LocalDate date, String time, String room, String title, String url) {}
     public record Guide(List<Film> films, List<Screening> screenings) {}
 
+    private final EventImport eventImport;
     private Guide cached;
     private Instant expires = Instant.MIN;
+
+    MovieGuideController() {
+        this(null);
+    }
+
+    @Autowired
+    public MovieGuideController(EventImport eventImport) {
+        this.eventImport = eventImport;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    void warmUpKofaSessions() {
+        if (eventImport != null) {
+            CompletableFuture.runAsync(this::guide);
+        }
+    }
 
     @GetMapping("/api/v1/movie-guide")
     public synchronized Guide guide() {
@@ -28,7 +53,31 @@ public class MovieGuideController {
         var shows = schedule(fetch(KOFA), LocalDate.now(EventData.SEOUL));
         cached = new Guide(films, shows);
         expires = Instant.now().plusSeconds(films.isEmpty() || shows.isEmpty() ? 120 : 1800);
+        if (eventImport != null && !shows.isEmpty()) {
+            syncKofa(shows);
+        }
         return cached;
+    }
+
+    private void syncKofa(List<Screening> shows) {
+        try {
+            var inputs = new ArrayList<Input>();
+            for (var show : shows) {
+                if (show.title() == null || show.title().isBlank()) continue;
+                var start = show.date().atTime(LocalTime.parse(show.time())).atZone(EventData.SEOUL).toOffsetDateTime();
+                String title = show.title().strip();
+                if (title.length() > 160) title = title.substring(0, 160);
+                String eventId = Integer.toHexString(title.hashCode());
+                inputs.add(new Input(eventId, Kind.MOVIE, title, KOFA_VENUE, start,
+                        start.plusMinutes(DEFAULT_FILM_MINUTES), show.url(), false));
+            }
+            if (!inputs.isEmpty()) {
+                int saved = eventImport.kofa(inputs, LocalDateTime.now(ZoneOffset.UTC).plusHours(72));
+                LoggerFactory.getLogger(MovieGuideController.class).info("KOFA 영화 회차 동기화 완료: {}건", saved);
+            }
+        } catch (Exception ex) {
+            LoggerFactory.getLogger(MovieGuideController.class).warn("KOFA 영화 회차 동기화 실패: {}", ex.getMessage());
+        }
     }
 
     static Document fetch(String url) {

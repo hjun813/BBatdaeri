@@ -30,6 +30,10 @@ import {
   Timer,
   Home as HomeIcon,
   TrainFront,
+  CheckCircle2,
+  Calendar,
+  Star,
+  Trash2,
 } from "lucide-vue-next";
 
 const s = useApp(),
@@ -175,12 +179,27 @@ function applyRecommendation(result) {
   return load(result.plan.planId);
 }
 
+const ratingLabels = {
+  1: "다음엔 다른 곳으로",
+  2: "조금 아쉬웠어요",
+  3: "무난한 퇴근길",
+  4: "기분 좋은 충전!",
+  5: "완벽한 퇴근 코스!",
+};
+
 function openEdit() {
   const conditions = detail.value.conditions;
+  const cats = conditions.categories ?? [];
+  const category = cats.includes("PERFORMANCE")
+    ? "PERFORMANCE"
+    : cats.includes("MOVIE")
+      ? "MOVIE"
+      : cats.length === 1
+        ? cats[0]
+        : "MIX";
   opts.value = {
     battery: batteryByFatigue[conditions.fatigueLevel] ?? 50,
-    category:
-      conditions.categories.length === 1 ? conditions.categories[0] : "MIX",
+    category,
     availableMin: conditions.availableMinutes,
     time: conditions.visitAt?.slice(0, 16) ?? "",
   };
@@ -313,17 +332,20 @@ onMounted(() =>
   </p>
   <p v-if="!detail && busy" role="status">코스를 불러오는 중…</p>
   <template v-if="detail">
-    <div class="titlebar">
+    <div class="titlebar detail-titlebar">
       <div>
-        <span class="eyebrow">
-          {{ s.user?.nickname }}님의 일정 · {{ states[detail.state] }}
-        </span>
+        <div class="detail-eyebrow-row">
+          <span class="eyebrow">{{ s.user?.nickname }}님의 일정</span>
+          <span class="state-badge" :class="'is-' + detail.state.toLowerCase()">
+            {{ states[detail.state] }}
+          </span>
+        </div>
         <h1>
           {{ selected?.summary ?? (afterWork ? "퇴근길 충전 코스" : "주말 코스") }}
         </h1>
       </div>
       <div class="filter-row">
-        <div v-if="selected" class="segments">
+        <div v-if="selected && selected.steps.length > 1" class="segments">
           <button
             type="button"
             v-for="(label, key) in tabs"
@@ -345,18 +367,33 @@ onMounted(() =>
       </div>
     </div>
 
-    <form v-if="editing" class="card editor" @submit.prevent="edit">
-      <label>
-        피로도
-        <select v-model.number="opts.battery">
-          <option v-for="[value, label] in batteries" :key="value" :value="value">
+    <form v-if="editing" class="card editor editor-rich" @submit.prevent="edit">
+      <div class="editor-head">
+        <h3>추천 조건 수정</h3>
+        <button type="button" class="text-btn" @click="editing = false">닫기</button>
+      </div>
+      <div class="opt-group">
+        <span class="opt-label">피로도</span>
+        <div class="opt-seg-group" role="radiogroup" aria-label="피로도">
+          <button
+            type="button"
+            role="radio"
+            v-for="[value, label] in batteries"
+            :key="value"
+            class="opt-seg-btn"
+            :class="{ active: opts.battery === value }"
+            :aria-checked="opts.battery === value"
+            @click="opts.battery = value"
+          >
             {{ label }}
-          </option>
-        </select>
-      </label>
+          </button>
+        </div>
+      </div>
       <Options v-model="opts" />
-      <button :disabled="busy" class="primary">조건 반영</button>
-      <button type="button" @click="editing = false">취소</button>
+      <div class="editor-actions">
+        <button type="button" class="outline" @click="editing = false">취소</button>
+        <button :disabled="busy" class="primary">조건 반영해 다시 추천</button>
+      </div>
     </form>
 
     <div
@@ -403,7 +440,13 @@ onMounted(() =>
           <div class="detail-stat">
             <span class="detail-stat-icon"><TrainFront :size="16" :stroke-width="2" /></span>
             <div>
-              <small>이동 · 예상 비용</small>
+              <small>
+                {{
+                  selected.estimatedCostKrw != null && selected.estimatedCostKrw >= 0
+                    ? "이동 · 예상 비용"
+                    : "이동 수단"
+                }}
+              </small>
               <strong>
                 {{ modes[detail.conditions.transport] || "대중교통" }}
                 <template v-if="selected.estimatedCostKrw != null && selected.estimatedCostKrw >= 0">
@@ -533,11 +576,30 @@ onMounted(() =>
               </div>
             </div>
           </article>
+
+          <article
+            v-if="selected.estimatedHomeAt"
+            class="card home-return-card"
+            aria-label="귀가 예상"
+          >
+            <span class="marker is-home" aria-hidden="true">
+              <HomeIcon :size="13" :stroke-width="2.2" />
+            </span>
+            <div class="home-return-body">
+              <div class="home-return-top">
+                <strong>{{ clock(selected.estimatedHomeAt) }} 귀가 예상</strong>
+                <span v-if="selected.returnTravelMinutes != null" class="step-meta-chip">
+                  마지막 구간 이동 약 {{ selected.returnTravelMinutes }}분
+                </span>
+              </div>
+              <p>오늘의 충전 코스를 마치고 집으로 돌아가는 동선이에요.</p>
+            </div>
+          </article>
         </div>
       </div>
 
-      <aside>
-        <section class="card">
+      <aside class="detail-aside-col">
+        <section class="card detail-route-card">
           <div class="map-head">
             <h2>추천 동선</h2>
             <button type="button" class="text-btn" @click="mapOpen = !mapOpen">
@@ -545,16 +607,24 @@ onMounted(() =>
             </button>
           </div>
           <RouteMap v-if="mapOpen" :steps="selected.steps" />
-          <ol class="route-line">
+          <ol class="route-summary-list">
             <li v-for="step in selected.steps" :key="step.stepNo">
-              <span class="route-symbol">{{ step.stepNo }}</span>
-              {{ step.name }}
+              <span class="route-num-dot">{{ step.stepNo }}</span>
+              <span class="route-stop-name">{{ step.name }}</span>
+              <span class="route-stop-time">{{ clock(step.arriveAt) }}</span>
+            </li>
+            <li v-if="selected.estimatedHomeAt" class="is-home-row">
+              <span class="route-num-dot is-home">
+                <HomeIcon :size="11" :stroke-width="2.3" />
+              </span>
+              <span class="route-stop-name">귀가 예상</span>
+              <span class="route-stop-time">{{ clock(selected.estimatedHomeAt) }}</span>
             </li>
           </ol>
-          <small class="travel-label">
-            {{ modes[detail.conditions.transport] }} 이동시간 추정
+          <small class="travel-label detail-travel-note">
+            {{ modes[detail.conditions.transport] || "대중교통" }} 기준 이동시간 추정
             <template v-if="selected.returnTravelMinutes != null">
-              · 마지막 귀가 구간 약 {{ selected.returnTravelMinutes }}분
+              · 귀가 구간 약 {{ selected.returnTravelMinutes }}분
             </template>
           </small>
         </section>
@@ -586,16 +656,113 @@ onMounted(() =>
         <button
           type="button"
           v-if="canRevise && selected.planId !== detail.confirmation?.planId"
-          class="primary full"
+          class="primary full confirm-cta-btn"
           @click="confirmPlan"
           :disabled="busy"
         >
-          {{
+          <CheckCircle2 :size="16" :stroke-width="2.2" aria-hidden="true" />
+          <span>{{
             detail.confirmation
               ? "이 안으로 재결재(변경)하기"
               : "이 안으로 결재(확정)하기"
-          }}
+          }}</span>
         </button>
+
+        <section
+          v-if="afterWork && detail.state === 'CONFIRMED'"
+          class="card confirmed-status-card"
+          aria-label="확정된 일정"
+        >
+          <div class="confirmed-status-head">
+            <span class="confirmed-pill">
+              <CheckCircle2 :size="13" :stroke-width="2.4" aria-hidden="true" />
+              <span>확정된 일정</span>
+            </span>
+            <RouterLink to="/records" class="confirmed-records-link">
+              <Calendar :size="12" :stroke-width="2" aria-hidden="true" />
+              <span>월간 기록</span>
+            </RouterLink>
+          </div>
+          <h3 class="confirmed-status-title">{{ detail.confirmedPlan?.summary }}</h3>
+          <p class="confirmed-status-desc">
+            일정이 월간 충전 기록에 등록되었어요. 다녀오신 뒤 이용 완료를 눌러 후기를 남겨보세요.
+          </p>
+          <button
+            type="button"
+            class="primary full confirmed-complete-btn"
+            :disabled="busy"
+            @click="complete"
+          >
+            <CheckCircle2 :size="15" :stroke-width="2.2" aria-hidden="true" />
+            <span>{{ busy ? "처리 중…" : "다녀왔어요 · 이용 완료" }}</span>
+          </button>
+        </section>
+
+        <form
+          v-if="afterWork && detail.state === 'COMPLETED'"
+          class="card feedback-card-rich"
+          @submit.prevent="saveReview"
+        >
+          <div class="confirmed-status-head">
+            <span class="confirmed-pill is-done">
+              <CheckCircle2 :size="13" :stroke-width="2.4" aria-hidden="true" />
+              <span>충전 완료</span>
+            </span>
+            <RouterLink to="/records" class="confirmed-records-link">
+              <Calendar :size="12" :stroke-width="2" aria-hidden="true" />
+              <span>월간 기록</span>
+            </RouterLink>
+          </div>
+          <h3 class="confirmed-status-title">
+            {{ detail.feedback ? "나의 충전 기록" : "다녀온 코스 체크인" }}
+          </h3>
+          <div class="star-rating-wrap">
+            <div class="star-rating-row" role="radiogroup" aria-label="만족도 별점">
+              <button
+                type="button"
+                role="radio"
+                v-for="n in 5"
+                :key="n"
+                class="star-btn"
+                :class="{ active: n <= rating }"
+                :aria-checked="rating === n"
+                :aria-label="n + '점'"
+                @click="rating = n"
+              >
+                <Star
+                  :size="22"
+                  :stroke-width="1.9"
+                  :fill="n <= rating ? '#F59E0B' : 'none'"
+                />
+              </button>
+            </div>
+            <span class="star-rating-caption">
+              <strong>{{ rating }}점</strong> · {{ ratingLabels[rating] }}
+            </span>
+          </div>
+          <input
+            v-model="memo"
+            maxlength="500"
+            class="feedback-memo-input"
+            aria-label="한 줄 후기"
+            placeholder="오늘 퇴근길은 어땠나요? 한 줄 후기 (선택)"
+          />
+          <div class="feedback-actions">
+            <button class="primary full" :disabled="busy">
+              {{ detail.feedback ? "기록 수정하기" : "충전 기록 저장" }}
+            </button>
+            <button
+              v-if="detail.feedback"
+              class="text-btn danger feedback-del-btn"
+              type="button"
+              :disabled="busy"
+              @click="removeReview"
+            >
+              <Trash2 :size="13" :stroke-width="2" aria-hidden="true" />
+              <span>후기 삭제</span>
+            </button>
+          </div>
+        </form>
       </aside>
     </div>
 
@@ -607,44 +774,6 @@ onMounted(() =>
           : "채팅에서 방문 조건을 알려주세요."
       }}
     </p>
-
-    <section v-if="afterWork && detail.state === 'CONFIRMED'" class="card">
-      <strong>확정 일정 · {{ detail.confirmedPlan?.summary }}</strong>
-      <p>코스를 다녀왔다면 이용 완료를 기록하세요.</p>
-      <button type="button" class="primary" :disabled="busy" @click="complete">
-        이용 완료
-      </button>
-    </section>
-
-    <form
-      v-if="afterWork && detail.state === 'COMPLETED'"
-      class="card feedback"
-      @submit.prevent="saveReview"
-    >
-      <h2>{{ detail.feedback ? "나의 충전 기록" : "다녀온 코스 체크인" }}</h2>
-      <label>
-        만족도
-        <select v-model.number="rating">
-          <option v-for="n in 5" :key="n" :value="n">{{ n }}점</option>
-        </select>
-      </label>
-      <label>
-        한 줄 후기 (선택)
-        <input v-model="memo" maxlength="500" />
-      </label>
-      <button class="primary" :disabled="busy">
-        {{ detail.feedback ? "기록 수정" : "충전 기록 저장" }}
-      </button>
-      <button
-        v-if="detail.feedback"
-        class="text-btn danger"
-        type="button"
-        :disabled="busy"
-        @click="removeReview"
-      >
-        후기 삭제
-      </button>
-    </form>
 
     <div v-if="detail.state === 'DRAFT'" class="foot-actions">
       <button

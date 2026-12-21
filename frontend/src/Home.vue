@@ -108,6 +108,13 @@ onBeforeUnmount(() => cancelAnimationFrame(rafId));
 
 const tone = computed(() => batteryTone(s.battery));
 const resultTone = computed(() => batteryTone(resultBattery.value));
+const hasCustomOptions = computed(
+  () =>
+    options.value.category !== "MIX" ||
+    options.value.availableMin !== 180 ||
+    !!options.value.time,
+);
+
 const picks = computed(() => result.value?.options ?? []);
 const activePlan = computed(() => picks.value[activePlanIndex.value] ?? null);
 
@@ -151,6 +158,8 @@ const categoryLabels = {
   OUTDOOR: "야외·산책",
   ATTRACTION: "볼거리",
   SHOPPING: "쇼핑·몰링",
+  PERFORMANCE: "공연",
+  MOVIE: "영화",
 };
 
 const transportShort = { WALK: "도보", TRANSIT: "이동", CAR: "차량" };
@@ -198,7 +207,16 @@ function courseTitle(plan) {
   return (plan.summary || "추천 퇴근 코스").replace(/^\d+\.\s*/, "");
 }
 
+function courseEventTag(plan) {
+  const step = (plan.steps ?? []).find((st) => st.eventSession);
+  if (!step) return null;
+  const kind = step.eventSession.kind === "MOVIE" ? "영화" : "공연";
+  return `${kind} ${clock(step.eventSession.startsAt)}`;
+}
+
 function courseReason(plan) {
+  const eventStep = (plan.steps ?? []).find((st) => st.eventSession && st.recommendationReason);
+  if (eventStep) return eventStep.recommendationReason;
   const first = plan.steps?.[0];
   if (first?.recommendationReason) return first.recommendationReason;
   return "퇴근길 동선에 맞춰 추천한 맞춤 충전 코스예요";
@@ -767,12 +785,13 @@ function create() {
           <button
             type="button"
             class="mt-filter-btn"
-            :class="{ active: filterOpen }"
+            :class="{ active: filterOpen || hasCustomOptions }"
             @click="filterOpen = !filterOpen"
             :aria-expanded="filterOpen"
           >
             <SlidersHorizontal :size="14" :stroke-width="2" />
             <span>조건</span>
+            <span v-if="hasCustomOptions" class="mt-filter-dot" aria-hidden="true"></span>
           </button>
         </div>
 
@@ -781,15 +800,34 @@ function create() {
           <div class="condition-accordion-inner">
             <div class="mt-filter-drawer">
               <div class="mt-filter-row">
-                <label v-if="commute">
-                  출발 위치
-                  <select v-model="source">
-                    <option value="commute">
-                      {{ commute.isPlace ? "직장" : "회사 근처 역" }} ({{ stationLabel(commute.workStation.name) }})
-                    </option>
-                    <option value="current">현재 위치 (GPS)</option>
-                  </select>
-                </label>
+                <div v-if="commute" class="opt-group">
+                  <span class="opt-label">
+                    <MapPin :size="12" :stroke-width="2.1" aria-hidden="true" />
+                    <span>출발 위치</span>
+                  </span>
+                  <div class="opt-seg-group" role="radiogroup" aria-label="출발 위치">
+                    <button
+                      type="button"
+                      role="radio"
+                      class="opt-seg-btn"
+                      :class="{ active: source === 'commute' }"
+                      :aria-checked="source === 'commute'"
+                      @click="source = 'commute'"
+                    >
+                      {{ commute.isPlace ? commute.workStation.name : stationLabel(commute.workStation.name) }}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      class="opt-seg-btn"
+                      :class="{ active: source === 'current' }"
+                      :aria-checked="source === 'current'"
+                      @click="source = 'current'"
+                    >
+                      현재 위치 (GPS)
+                    </button>
+                  </div>
+                </div>
                 <Options v-model="options" />
               </div>
             </div>
@@ -896,7 +934,12 @@ function create() {
               @click="activePlanIndex = idx"
             >
               <div class="mt-course-top">
-                <span class="match-tag">{{ resultTone.matchTag }}</span>
+                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                  <span class="match-tag">{{ resultTone.matchTag }}</span>
+                  <span v-if="courseEventTag(plan)" class="match-tag" style="background: rgba(124, 58, 237, 0.12); color: #6d28d9;">
+                    {{ courseEventTag(plan) }}
+                  </span>
+                </div>
                 <span class="mt-course-time">약 {{ formatDuration(plan.totalMinutes) }}</span>
               </div>
               <h3>{{ courseTitle(plan) }}</h3>

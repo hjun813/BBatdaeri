@@ -17,8 +17,6 @@ import {
   ChevronRight,
   Plus,
   ArrowRight,
-  Trash2,
-  CheckCircle2,
   Clock,
   Calendar,
   Star,
@@ -33,9 +31,7 @@ const month = ref(today.slice(0, 7)),
   logs = ref([]),
   details = ref({});
 const filter = ref(""),
-  selected = ref(""),
-  confirmDeleteTarget = ref(null),
-  actionBusyId = ref(null);
+  selected = ref("");
 
 const weekdays = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -76,7 +72,7 @@ const logsByRequest = computed(
 const dotsByDate = computed(() => {
   const map = new Map();
   const ensure = (date) => {
-    if (!map.has(date)) map.set(date, { completed: false, confirmed: false, draft: false });
+    if (!map.has(date)) map.set(date, { completed: false, confirmed: false });
     return map.get(date);
   };
   for (const log of logs.value) {
@@ -88,7 +84,6 @@ const dotsByDate = computed(() => {
     const entry = ensure(date);
     if (item.state === "COMPLETED") entry.completed = true;
     else if (item.state === "CONFIRMED") entry.confirmed = true;
-    else if (item.state === "DRAFT") entry.draft = true;
   }
   return map;
 });
@@ -99,11 +94,6 @@ const confirmedCount = computed(
 
 const filterTabs = computed(() => [
   { key: "", label: "전체", count: items.value.length },
-  {
-    key: "DRAFT",
-    label: "초안",
-    count: items.value.filter((p) => p.state === "DRAFT").length,
-  },
   {
     key: "CONFIRMED",
     label: "확정",
@@ -218,18 +208,13 @@ async function enrichDetails(list) {
 }
 
 async function load() {
-  const [drafts, list, calendar] = await Promise.all([
-    s.listAll("/plan-requests?state=DRAFT"),
+  const [list, calendar] = await Promise.all([
     s.listAll("/plan-requests"),
     s.api("/calendar?month=" + month.value),
   ]);
-  const dedup = new Map();
-  for (const item of [...drafts, ...list]) {
-    dedup.set(item.requestId, item);
-  }
-  const sorted = Array.from(dedup.values()).sort(
-    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-  );
+  const sorted = list
+    .filter((item) => item.state === "CONFIRMED" || item.state === "COMPLETED")
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   items.value = sorted;
   logs.value = calendar.items;
   enrichDetails(sorted);
@@ -246,40 +231,6 @@ function move(delta) {
     selected.value = "";
     await load();
   });
-}
-
-async function quickConfirm(p) {
-  const planId = cardPlanId(p);
-  if (!planId || actionBusyId.value) return;
-  actionBusyId.value = p.requestId;
-  try {
-    await s.api(planPath(p.requestId) + "/confirmation", "PUT", {
-      planId,
-      expectedPlanId: null,
-    });
-    s.notify("이 안으로 결재(일정 확정)를 완료했습니다.");
-    await load();
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    actionBusyId.value = null;
-  }
-}
-
-async function confirmDelete() {
-  const target = confirmDeleteTarget.value;
-  if (!target || actionBusyId.value) return;
-  actionBusyId.value = target.requestId;
-  try {
-    await s.api(planPath(target.requestId), "DELETE");
-    confirmDeleteTarget.value = null;
-    items.value = items.value.filter((x) => x.requestId !== target.requestId);
-    s.notify("추천 초안을 삭제했습니다.");
-  } catch (e) {
-    error.value = e.message;
-  } finally {
-    actionBusyId.value = null;
-  }
 }
 </script>
 
@@ -367,7 +318,6 @@ async function confirmDelete() {
               <span class="cal-dots" aria-hidden="true">
                 <i v-if="dotsByDate.get(d)?.completed" class="dot is-completed"></i>
                 <i v-if="dotsByDate.get(d)?.confirmed" class="dot is-confirmed"></i>
-                <i v-if="dotsByDate.get(d)?.draft" class="dot is-draft"></i>
               </span>
             </button>
             <span v-else class="cal-empty"></span>
@@ -377,7 +327,6 @@ async function confirmDelete() {
         <div class="cal-legend">
           <span><i class="dot is-completed"></i>완료</span>
           <span><i class="dot is-confirmed"></i>확정</span>
-          <span><i class="dot is-draft"></i>초안</span>
         </div>
       </section>
     </aside>
@@ -420,7 +369,7 @@ async function confirmDelete() {
           :key="p.requestId"
           class="card record-card"
         >
-          <!-- 상단 행: 상태 뱃지 + 예정 일시 + 삭제 버튼 -->
+          <!-- 상단 행: 상태 뱃지 + 예정 일시 -->
           <div class="record-card-top">
             <div class="record-card-top-left">
               <span class="state-badge" :class="'is-' + p.state.toLowerCase()">
@@ -431,17 +380,6 @@ async function confirmDelete() {
                 {{ formatVisitStamp(p) }}
               </span>
             </div>
-            <button
-              v-if="p.state === 'DRAFT'"
-              type="button"
-              class="iconbtn record-del-btn"
-              aria-label="초안 삭제"
-              title="초안 삭제"
-              :disabled="actionBusyId === p.requestId"
-              @click="confirmDeleteTarget = p"
-            >
-              <Trash2 :size="15" :stroke-width="1.9" />
-            </button>
           </div>
 
           <!-- 중단 본문: 코스 제목 + 소요시간/피로도 메타 -->
@@ -459,16 +397,6 @@ async function confirmDelete() {
 
           <!-- 하단 액션 -->
           <div class="record-card-actions">
-            <button
-              v-if="p.state === 'DRAFT' && cardPlanId(p)"
-              type="button"
-              class="record-confirm-btn"
-              :disabled="actionBusyId === p.requestId"
-              @click="quickConfirm(p)"
-            >
-              <CheckCircle2 :size="14" :stroke-width="2.2" aria-hidden="true" />
-              <span>{{ actionBusyId === p.requestId ? "결재 중…" : "이 안으로 결재(확정)하기" }}</span>
-            </button>
             <RouterLink class="record-detail-link" :to="'/plans/' + p.requestId">
               <span>상세 보기</span>
               <ArrowRight :size="14" :stroke-width="2.2" aria-hidden="true" />
@@ -481,53 +409,17 @@ async function confirmDelete() {
         <h3>
           {{
             selected
-              ? "선택한 날짜에 일정이 없어요."
-              : "표시할 일정이 아직 없어요."
+              ? "선택한 날짜에 확정된 일정이 없어요."
+              : "확정된 일정이 아직 없어요."
           }}
         </h3>
-        <p>홈에서 오늘의 퇴근길 충전 코스를 추천받아 보세요.</p>
+        <p>홈에서 퇴근 코스를 추천받고 마음에 드는 코스를 확정해 보세요.</p>
         <RouterLink to="/" class="text-btn">
           홈으로 이동
           <ArrowRight :size="14" :stroke-width="2.2" aria-hidden="true" />
         </RouterLink>
       </div>
     </section>
-  </div>
-
-  <!-- 초안 삭제 확인 모달 -->
-  <div
-    v-if="confirmDeleteTarget"
-    class="confirm-backdrop"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="delete-modal-title"
-    @click.self="confirmDeleteTarget = null"
-  >
-    <div class="card confirm-modal">
-      <h3 id="delete-modal-title">이 추천 초안을 삭제할까요?</h3>
-      <p>
-        <strong>{{ cardTitle(confirmDeleteTarget) }}</strong> 초안이 목록에서
-        삭제되며 복구할 수 없어요.
-      </p>
-      <div class="confirm-actions">
-        <button
-          type="button"
-          class="outline"
-          :disabled="!!actionBusyId"
-          @click="confirmDeleteTarget = null"
-        >
-          취소
-        </button>
-        <button
-          type="button"
-          class="confirm-danger-btn"
-          :disabled="!!actionBusyId"
-          @click="confirmDelete"
-        >
-          {{ actionBusyId ? "삭제 중…" : "삭제하기" }}
-        </button>
-      </div>
-    </div>
   </div>
   </div>
 </template>

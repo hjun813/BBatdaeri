@@ -3,6 +3,8 @@ import { ref } from "vue";
 
 export const categories = {
   MIX: "알아서 조합",
+  PERFORMANCE: "식사 + 공연",
+  MOVIE: "식사 + 영화",
   FOOD: "밥·카페만",
   CAFE: "카페",
   CULTURE: "볼거리만",
@@ -146,6 +148,14 @@ export function resolveTrip(commute, source) {
 }
 
 export function afterWorkInput(route, options, battery, transport) {
+  const preferredCategories =
+    options.category === "MIX"
+      ? []
+      : options.category === "PERFORMANCE"
+        ? ["RESTAURANT", "PERFORMANCE"]
+        : options.category === "MOVIE"
+          ? ["RESTAURANT", "MOVIE"]
+          : [options.category];
   return {
     contextType: "AFTER_WORK",
     fatigueLevel: fatigueForBattery(battery),
@@ -153,7 +163,7 @@ export function afterWorkInput(route, options, battery, transport) {
     transport,
     availableMinutes: options.availableMin,
     visitAt: options.time ? options.time + ":00+09:00" : null,
-    preferredCategories: options.category === "MIX" ? [] : [options.category],
+    preferredCategories,
   };
 }
 

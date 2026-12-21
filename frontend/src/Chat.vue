@@ -40,7 +40,7 @@ const s = useApp(),
   chats = ref([]),
   messages = ref([]),
   active = ref(null),
-  text = ref(String(route.query.text || "")),
+  text = ref(""),
   thread = ref(null),
   stepCounts = ref({}),
   activePlan = ref(null),
@@ -51,15 +51,17 @@ const s = useApp(),
   rightTab = ref("board"), // 'board' | 'map'
   brokenStepImgs = ref({});
 
-const requestId =
+const initialRequestId =
   typeof route.query.plan === "string" ? route.query.plan : null;
+const initialText =
+  typeof route.query.text === "string" ? route.query.text.trim() : "";
 const baseVersion =
   typeof route.query.version === "string" ? route.query.version : null;
 let basePlanId = baseVersion;
+const activeContextType = ref(initialRequestId ? "AFTER_WORK" : "WEEKEND");
+const isAfterWorkMode = computed(() => activeContextType.value === "AFTER_WORK");
 
-const visibleChats = computed(() =>
-  chats.value.filter((item) => requestId || item.contextType === "WEEKEND"),
-);
+const visibleChats = computed(() => chats.value);
 
 const aiLoadingSteps = [
   "요청 의도와 분위기를 분석하고 있어요",
@@ -121,7 +123,7 @@ function agentAvatarFor(msgText) {
 }
 
 const followUpChips = computed(() => {
-  if (route.query.plan) {
+  if (isAfterWorkMode.value) {
     return [
       "두 번째 장소를 쇼핑할 곳으로 바꿔줘",
       "한 곳만 가볍게 들르는 코스로 줄여줘",
@@ -149,7 +151,7 @@ const followUpChips = computed(() => {
 });
 
 const welcomeCards = computed(() =>
-  route.query.plan
+  isAfterWorkMode.value
     ? [
         {
           emoji: "🔄",
@@ -264,10 +266,11 @@ async function deleteChat(id) {
 onMounted(() =>
   run(async () => {
     chats.value = await s.api("/chats");
-    if (requestId) {
-      active.value = requestId;
-      messages.value = await s.listAll(planPath(requestId) + "/messages");
-      const detail = await s.api(planPath(requestId));
+    if (initialRequestId) {
+      active.value = initialRequestId;
+      messages.value = await s.listAll(planPath(initialRequestId) + "/messages");
+      const detail = await s.api(planPath(initialRequestId));
+      activeContextType.value = detail?.contextType || "AFTER_WORK";
       const initialPlan = detail.confirmedPlan ?? detail.latestPlan;
       if (!basePlanId) basePlanId = initialPlan?.planId;
       if (initialPlan) {
@@ -276,6 +279,12 @@ onMounted(() =>
           detail?.confirmation?.planId === initialPlan.planId;
       }
       await scroll();
+    }
+    if (initialText) {
+      const nextQuery = { ...route.query };
+      delete nextQuery.text;
+      router.replace({ path: "/chat", query: nextQuery });
+      await executeSend(initialText);
     }
   }),
 );
@@ -369,7 +378,9 @@ function choose(id) {
     active.value = id;
     text.value = "";
     const detail = await s.api(planPath(id)).catch(() => null);
+    activeContextType.value = detail?.contextType || "WEEKEND";
     const latest = detail?.confirmedPlan ?? detail?.latestPlan;
+    basePlanId = latest?.planId ?? null;
     if (latest) {
       activePlan.value = latest;
       activePlanSaved.value = detail?.confirmation?.planId === latest.planId;
@@ -380,6 +391,8 @@ function choose(id) {
 
 function fresh() {
   active.value = null;
+  activeContextType.value = "WEEKEND";
+  basePlanId = null;
   messages.value = [];
   activePlan.value = null;
   activePlanSaved.value = false;
@@ -394,52 +407,54 @@ function sendPrompt(promptText) {
   send();
 }
 
+async function executeSend(trimmed) {
+  const mode = activeContextType.value;
+  messages.value = [
+    ...messages.value,
+    { messageId: "optimistic-" + Date.now(), role: "USER", text: trimmed },
+  ];
+  text.value = "";
+  await scroll();
+
+  if (!active.value) {
+    const created = await s.api("/plan-requests", "POST", {
+      contextType: mode,
+    });
+    active.value = created.requestId;
+  }
+  const body = { text: trimmed };
+  if (mode === "AFTER_WORK") {
+    if (!basePlanId) throw Error("수정할 코스 버전을 먼저 선택해 주세요.");
+    Object.assign(
+      body,
+      await s.tripFor(
+        active.value,
+        route.query.source === "commute" ? "commute" : "current",
+      ),
+      { basePlanId },
+    );
+  }
+  const data = await s.api(planPath(active.value) + "/messages", "POST", body);
+  if (data.plan) {
+    if (mode === "AFTER_WORK") basePlanId = data.plan.planId;
+    activePlan.value = data.plan;
+    activePlanSaved.value = false;
+    if (data.plan.steps?.length) {
+      stepCounts.value = {
+        ...stepCounts.value,
+        [active.value]: data.plan.steps.length,
+      };
+    }
+  }
+  messages.value = await s.listAll(planPath(active.value) + "/messages");
+  await scroll();
+  chats.value = await s.api("/chats");
+}
+
 function send() {
   const trimmed = text.value.trim();
   if (!trimmed) return;
-  run(async () => {
-    const mode = requestId ? "AFTER_WORK" : "WEEKEND";
-    messages.value = [
-      ...messages.value,
-      { messageId: "optimistic-" + Date.now(), role: "USER", text: trimmed },
-    ];
-    text.value = "";
-    await scroll();
-
-    if (!active.value) {
-      const created = await s.api("/plan-requests", "POST", {
-        contextType: mode,
-      });
-      active.value = created.requestId;
-    }
-    const body = { text: trimmed };
-    if (mode === "AFTER_WORK") {
-      if (!basePlanId) throw Error("수정할 코스 버전을 먼저 선택해 주세요.");
-      Object.assign(
-        body,
-        await s.tripFor(
-          active.value,
-          route.query.source === "commute" ? "commute" : "current",
-        ),
-        { basePlanId },
-      );
-    }
-    const data = await s.api(planPath(active.value) + "/messages", "POST", body);
-    if (data.plan) {
-      if (mode === "AFTER_WORK") basePlanId = data.plan.planId;
-      activePlan.value = data.plan;
-      activePlanSaved.value = false;
-      if (data.plan.steps?.length) {
-        stepCounts.value = {
-          ...stepCounts.value,
-          [active.value]: data.plan.steps.length,
-        };
-      }
-    }
-    messages.value = await s.listAll(planPath(active.value) + "/messages");
-    await scroll();
-    chats.value = await s.api("/chats");
-  });
+  run(() => executeSend(trimmed));
 }
 </script>
 
@@ -448,7 +463,7 @@ function send() {
     <!-- 1. 좌측 최근 대화 사이드바 (접기 + 삭제 지원) -->
     <aside v-if="historyOpen" class="cw-history" aria-label="최근 대화 목록">
       <div class="cw-history-head">
-        <h2>주말 코스 대화</h2>
+        <h2>AI 채팅 목록</h2>
         <button
           type="button"
           class="cw-icon-btn"
@@ -477,8 +492,8 @@ function send() {
           <span class="icon-squircle icon-circle--slate" aria-hidden="true">
             <MessageSquare :size="19" :stroke-width="1.8" />
           </span>
-          <strong>아직 저장된 주말 코스가 없어요</strong>
-          <p>가운데 채팅창에서 원하는 동네와 분위기를 말해보세요.</p>
+          <strong>아직 저장된 대화가 없어요</strong>
+          <p>퇴근 코스 수정이나 주말 일정 계획을 자유롭게 시작해 보세요.</p>
         </div>
 
         <template v-else>
@@ -492,11 +507,11 @@ function send() {
             <button
               type="button"
               class="cw-history-item"
-              :disabled="busy || !!route.query.plan"
+              :disabled="busy"
               @click="choose(c.requestId)"
             >
               <span class="history-item-title">
-                {{ c.lastMessage || "새 주말 코스 대화" }}
+                {{ c.lastMessage || "새 코스 대화" }}
               </span>
               <span class="history-item-meta">
                 <small v-if="c.updatedAt">{{ age(c.updatedAt) }}</small>
@@ -544,12 +559,12 @@ function send() {
             <Sparkles :size="17" :stroke-width="1.9" />
           </span>
           <div>
-            <h2>AI 빳대리 {{ route.query.plan ? "퇴근길" : "주말" }} 플래너</h2>
+            <h2>{{ isAfterWorkMode ? "AI 채팅 · 퇴근 코스 수정" : "AI 채팅" }}</h2>
             <p>
               {{
-                route.query.plan
-                  ? "바꾸고 싶은 장소나 조건을 편하게 말씀해 주세요."
-                  : "동네, 분위기, 시간만 알려주면 오른쪽 보드에 코스를 바로 그려드려요."
+                isAfterWorkMode
+                  ? "바꾸고 싶은 장소나 조건을 말씀하시면 퇴근 코스를 바로 수정해 드려요."
+                  : "주말 일정이나 원하는 동네·분위기를 알려주면 오른쪽 보드에 코스를 바로 그려드려요."
               }}
             </p>
           </div>
@@ -569,16 +584,16 @@ function send() {
             />
             <h1>
               {{
-                route.query.plan
-                  ? "코스의 어느 부분을 바꿔볼까요?"
-                  : "이번 주말, 어떻게 충전할까요?"
+                isAfterWorkMode
+                  ? "퇴근 코스의 어느 부분을 바꿔볼까요?"
+                  : "어떤 충전 코스를 만들어볼까요?"
               }}
             </h1>
             <p>
               {{
-                route.query.plan
+                isAfterWorkMode
                   ? "마음에 드는 곳은 남기고 원하는 조건만 편하게 말해보세요."
-                  : "지역, 동행, 분위기만 알려주면 동선과 시간표까지 짜드려요."
+                  : "주말 일정이나 원하는 지역·분위기를 알려주면 동선과 시간표까지 짜드려요."
               }}
             </p>
           </div>

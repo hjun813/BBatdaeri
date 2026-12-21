@@ -65,7 +65,11 @@ public class RecommendationService {
 
     private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
                                  int limit, boolean diversify, Set<String> recentPlaceIds, Set<String> shownPlaces) {
-        int stops = conditions.maxStops() != null ? conditions.maxStops() : preferredStops(conditions.fatigueLevel());
+        int defaultStops = preferredStops(conditions.fatigueLevel());
+        if (conditions.categories() != null && conditions.categories().size() >= 2) {
+            defaultStops = Math.max(defaultStops, conditions.categories().size());
+        }
+        int stops = conditions.maxStops() != null ? conditions.maxStops() : defaultStops;
         boolean afterWork = origin != null;
         boolean mealAndCafe = conditions.categories() != null
                 && conditions.categories().containsAll(List.of(Category.RESTAURANT.name(), Category.CAFE.name()));
@@ -103,12 +107,16 @@ public class RecommendationService {
                         .filter(place -> known.add(place.placeId())).map(Visit::regular).forEach(available::add);
             }
         }
-        if (conditions.categories() != null) {
+        boolean includeAllEvents = afterWork && (conditions.categories() == null || conditions.categories().isEmpty());
+        if (includeAllEvents || conditions.categories() != null) {
             double latitudeRadius = radius / 111.0;
             double longitudeRadius = origin == null ? 0 : latitudeRadius / Math.max(0.01, Math.cos(Math.toRadians(origin.latitude())));
             var until = conditions.visitAt().plusMinutes(conditions.availableMinutes());
             for (Kind kind : Kind.values()) {
-                if (conditions.categories().contains(kind.name())) {
+                boolean requested = conditions.categories() != null && conditions.categories().contains(kind.name());
+                boolean allowedInMix = includeAllEvents
+                        && (conditions.avoidCategory() == null || !conditions.avoidCategory().name().equals(kind.name()));
+                if (requested || allowedInMix) {
                     events.available(EventData.utc(conditions.visitAt()), EventData.utc(until), conditions.areaCode(), kind,
                                     origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
                                     latitudeRadius, longitudeRadius, 24)
@@ -130,7 +138,7 @@ public class RecommendationService {
                     for (Visit second : nearby) {
                         boolean validPair = mealAndCafe
                                 ? matches(first, Category.RESTAURANT.name()) && matches(second, Category.CAFE.name())
-                                : !afterWork || hasFixedShow || isDinnerThenSight(first, second);
+                                : !afterWork || hasFixedShow || isDinnerThenSight(first, second) || isShowThenDinner(first, second);
                         if (validPair && !first.key().equals(second.key())) {
                             add(options, List.of(first, second), conditions, origin, returnTo, base, hours);
                         }
@@ -195,15 +203,30 @@ public class RecommendationService {
         }
     }
 
+    private boolean isMeal(Visit visit) {
+        if (visit.session() != null) {
+            return false;
+        }
+        Candidate meal = visit.place();
+        return Category.FOOD.name().equals(meal.category()) && !Category.CAFE.name().equals(meal.foodType());
+    }
+
     private boolean isDinnerThenSight(Visit first, Visit second) {
-        Candidate meal = first.place();
-        if (!Category.FOOD.name().equals(meal.category()) || Category.CAFE.name().equals(meal.foodType())) {
+        if (!isMeal(first)) {
             return false;
         }
         return second.session() != null || switch (second.place().category()) {
             case "CULTURE", "ATTRACTION", "OUTDOOR", "SHOPPING" -> true;
             default -> false;
         };
+    }
+
+    private boolean isShowThenDinner(Visit first, Visit second) {
+        return first.session() != null && isMeal(second);
+    }
+
+    private boolean hasEventStep(Plan plan) {
+        return plan.steps().stream().anyMatch(step -> step.eventSession() != null);
     }
 
     private List<Plan> distinctOptions(List<Plan> candidates, Comparator<Plan> byDemoCount,
@@ -229,7 +252,15 @@ public class RecommendationService {
                 .thenComparing(byVariety)
                 .thenComparing(rank);
         while (selected.size() < limit && !candidates.isEmpty()) {
-            Plan next = candidates.stream().min(order).orElseThrow();
+            boolean reserveEventSlot = preferCombinedRoutes && limit >= 2 && selected.size() == limit - 1
+                    && selected.stream().noneMatch(this::hasEventStep);
+            Plan next = null;
+            if (reserveEventSlot) {
+                next = candidates.stream().filter(this::hasEventStep).min(order).orElse(null);
+            }
+            if (next == null) {
+                next = candidates.stream().min(order).orElseThrow();
+            }
             selected.add(next);
             candidates.remove(next);
             next.steps().forEach(step -> shownPlaces.add(step.placeId()));
@@ -383,11 +414,16 @@ public class RecommendationService {
                 if (clock.isAfter(startsAt)) {
                     return;
                 }
+                long waitMinutes = ChronoUnit.MINUTES.between(clock, startsAt);
+                if (waitMinutes > 60) {
+                    return;
+                }
                 clock = startsAt;
                 leaving = EventData.local(session.endsAt());
+                String timeText = String.format("%02d:%02d", startsAt.getHour(), startsAt.getMinute());
                 reason = session.kind().name().equals("MOVIE")
-                        ? "퇴근 후 바로 입장 가능한 상영 회차에 맞춰 골랐어요. 팝콘과 함께 머리를 비워보세요."
-                        : "퇴근 시간에 딱 맞는 공연 회차예요. 이동 부담 없이 문화생활로 하루를 마무리해 보세요.";
+                        ? timeText + " 상영 회차에 맞춰 입장할 수 있어요. 팝콘과 함께 머리를 비워보세요."
+                        : timeText + " 시작 공연 회차에 맞춰 골랐어요. 이동 부담 없이 문화생활로 하루를 마무리해 보세요.";
             }
             String category = matches(visit, Category.CAFE.name()) ? Category.CAFE.name() : place.category();
             steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), category, place.latitude(),
