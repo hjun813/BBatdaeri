@@ -4,7 +4,6 @@ import { useApp, clock, planPath, shortStation } from "./store";
 import { useRoute } from "vue-router";
 import BbatteryAgentWidget from "./BbatteryAgentWidget.vue";
 import {
-  Zap,
   ArrowLeftRight,
   Bell,
   Home,
@@ -119,14 +118,21 @@ const nav = [
     <!-- Mindtrip 스타일 좌측 슬림 사이드바 레일 (Desktop) -->
     <aside class="sidebar-rail" aria-label="사이드바 내비게이션">
       <div class="rail-top">
-        <RouterLink to="/" class="brand">
-          <span class="brand-mark" aria-hidden="true">
-            <Zap :size="16" :stroke-width="2" />
-          </span>
-          <span v-if="!collapsed" class="brand-text">
-            <span class="brand-name">빳대리</span>
-            <span class="brand-sub">Bbattery</span>
-          </span>
+        <RouterLink to="/" class="brand" aria-label="빳대리 홈">
+          <img
+            v-if="!collapsed"
+            src="/images/bb_logo.png"
+            alt="빳대리"
+            class="brand-logo-img"
+          />
+          <img
+            v-else
+            src="/images/bb_mascot/bb_basic.png"
+            alt="빳대리"
+            class="brand-logo-mini"
+            width="32"
+            height="32"
+          />
         </RouterLink>
         <button
           type="button"
@@ -218,11 +224,12 @@ const nav = [
 
     <!-- 모바일 상단 콤팩트 헤더 -->
     <header class="mobile-top">
-      <RouterLink to="/" class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <Zap :size="15" :stroke-width="2" />
-        </span>
-        <span class="brand-name">빳대리</span>
+      <RouterLink to="/" class="brand" aria-label="빳대리 홈">
+        <img
+          src="/images/bb_logo.png"
+          alt="빳대리"
+          class="brand-logo-img is-mobile"
+        />
       </RouterLink>
       <div class="mobile-top-actions">
         <RouterLink v-if="commuteBadge" to="/commute" class="mobile-route-chip">
@@ -258,12 +265,12 @@ const nav = [
       >
         <div class="footer-inner">
           <div class="footer-brand-col">
-            <RouterLink to="/" class="footer-brand">
-              <span class="brand-mark is-sm" aria-hidden="true">
-                <Zap :size="13" :stroke-width="2" />
-              </span>
-              <strong>빳대리</strong>
-              <span>Bbattery</span>
+            <RouterLink to="/" class="footer-brand" aria-label="빳대리 홈">
+              <img
+                src="/images/bb_logo.png"
+                alt="빳대리"
+                class="brand-logo-img is-footer"
+              />
             </RouterLink>
             <p class="footer-tagline">지친 퇴근길, 나를 채우는 작은 충전소</p>
           </div>

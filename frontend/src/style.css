@@ -4956,6 +4956,12 @@ main.is-fullbleed-main {
   display: flex;
   flex-direction: column;
   gap: 26px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.mt-panel-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .mt-section-head {
@@ -5087,6 +5093,9 @@ main.is-fullbleed-main {
 
 .shelf-card {
   flex: 0 0 168px;
+  width: 168px;
+  min-width: 168px;
+  max-width: 168px;
   scroll-snap-align: start;
   cursor: pointer;
   display: flex;
@@ -5097,6 +5106,9 @@ main.is-fullbleed-main {
 
 .shelf-card.is-event {
   flex: 0 0 215px;
+  width: 215px;
+  min-width: 215px;
+  max-width: 215px;
 }
 
 .shelf-card:hover,
@@ -5107,8 +5119,9 @@ main.is-fullbleed-main {
 
 .shelf-thumb-wrap {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1 / 0.92;
+  width: 168px;
+  height: 154px;
+  flex-shrink: 0;
   border-radius: 16px;
   overflow: hidden;
   background: #ECEFE9;
@@ -5166,6 +5179,8 @@ main.is-fullbleed-main {
   flex-direction: column;
   gap: 3px;
   padding: 0 2px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .shelf-body h3 {
@@ -7044,4 +7059,31 @@ input.mt-battery-slider::-moz-range-thumb {
 .agent-turn-tag.is-live {
   background: #FEF3C7;
   color: #B45309;
+}
+
+
+/* Custom Brand Logo Image (bb_logo.png) */
+.brand-logo-img {
+  height: 36px;
+  width: auto;
+  max-width: 146px;
+  object-fit: contain;
+  display: block;
+}
+
+.brand-logo-img.is-mobile {
+  height: 30px;
+  max-width: 120px;
+}
+
+.brand-logo-img.is-footer {
+  height: 26px;
+  max-width: 110px;
+}
+
+.brand-logo-mini {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  display: block;
 }
