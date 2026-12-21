@@ -116,6 +116,7 @@ const exploreTabs = [
   { key: "ALL", label: "추천" },
   { key: "FOOD", label: "식사·카페" },
   { key: "CULTURE", label: "문화·전시" },
+  { key: "SHOPPING", label: "쇼핑·몰링" },
   { key: "OUTDOOR", label: "야외·산책" },
   { key: "EVENTS", label: "영화·공연" },
 ];
@@ -305,11 +306,14 @@ const shelves = computed(() => {
     (p) => p.category === "FOOD" || p.foodType === "RESTAURANT" || p.foodType === "CAFE",
   );
   const byCulture = filteredPlaces.value.filter((p) => p.category === "CULTURE");
+  const byShopping = filteredPlaces.value.filter((p) => p.category === "SHOPPING");
   const byOutdoor = filteredPlaces.value.filter((p) => p.category === "OUTDOOR");
   const groups = [];
   if (byFood.length) groups.push({ key: "food", title: "퇴근 후 식사 · 카페", items: byFood });
   if (byCulture.length)
     groups.push({ key: "culture", title: "가볍게 들르는 문화 · 전시", items: byCulture });
+  if (byShopping.length)
+    groups.push({ key: "shopping", title: "퇴근 후 쇼핑 · 몰링", items: byShopping });
   if (byOutdoor.length)
     groups.push({ key: "outdoor", title: "바람 쐬기 좋은 산책 스팟", items: byOutdoor });
   if (!groups.length && filteredPlaces.value.length) {
@@ -379,10 +383,10 @@ let searchTimer;
 async function loadPlaces(keyword = "") {
   placesLoading.value = true;
   try {
-    const params = new URLSearchParams({ limit: "60" });
     const raw = keyword.trim();
     const clean = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
     if (clean) {
+      const params = new URLSearchParams({ limit: "60" });
       const matchedArea = Object.entries(areaByKeyword).find(([k]) =>
         clean.includes(k),
       );
@@ -391,12 +395,32 @@ async function loadPlaces(keyword = "") {
       } else {
         params.set("query", clean);
       }
+      const data = await s.api("/places?" + params.toString());
+      places.value = Array.isArray(data) ? data : [];
     } else {
-      // Default to Seoul places so the initial map stays focused on Seoul
-      params.set("query", "KR_11");
+      // Fetch balanced buckets per category so newly imported categories never crowd out restaurants/cafes
+      const workName = commute.value?.workStation?.name || "";
+      const workArea = Object.entries(areaByKeyword).find(([k]) => workName.includes(k))?.[1];
+      const queries = [
+        "/places?category=FOOD&query=KR_11&limit=40",
+        "/places?category=CULTURE&query=KR_11&limit=30",
+        "/places?category=SHOPPING&query=KR_11&limit=30",
+        "/places?category=OUTDOOR&query=KR_11&limit=20",
+      ];
+      if (workArea) {
+        queries.unshift(`/places?category=FOOD&areaCode=${workArea}&limit=24`);
+      }
+      const settled = await Promise.allSettled(queries.map((url) => s.api(url)));
+      const dedup = new Map();
+      for (const res of settled) {
+        if (res.status === "fulfilled" && Array.isArray(res.value)) {
+          for (const item of res.value) {
+            if (!dedup.has(item.placeId)) dedup.set(item.placeId, item);
+          }
+        }
+      }
+      places.value = Array.from(dedup.values());
     }
-    const data = await s.api("/places?" + params.toString());
-    places.value = Array.isArray(data) ? data : [];
   } catch {
     places.value = [];
   } finally {
@@ -428,6 +452,7 @@ onMounted(() => {
       commute.value = await s.loadCommute();
       if (commute.value?.workStation) source.value = "commute";
       if (commute.value?.transport) selectedTransport.value = commute.value.transport;
+      if (!searchQuery.value.trim()) loadPlaces();
     });
     loadEvents();
   }
