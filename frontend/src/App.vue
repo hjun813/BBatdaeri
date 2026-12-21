@@ -5,6 +5,8 @@ import { useRoute } from "vue-router";
 import BbatteryAgentWidget from "./BbatteryAgentWidget.vue";
 import {
   ArrowLeftRight,
+  MapPin,
+  Bell,
   Home,
   Sparkles,
   CalendarDays,
@@ -61,10 +63,12 @@ watch(
   { immediate: true },
 );
 
+const activePath = computed(() => s.commute?.isPlace ? "/place-commute" : "/commute");
 const commuteBadge = computed(() => {
   const work = s.commute?.workStation?.name;
   const home = s.commute?.homeStation?.name;
   if (!work || !home) return "";
+  if (s.commute?.isPlace) return `${work} → ${home}`;
   return `${shortStation(work)} → ${shortStation(home)}`;
 });
 
@@ -74,6 +78,7 @@ const nav = [
   { path: "/records", label: "월간 충전 기록", mobileLabel: "충전 기록", icon: CalendarDays },
   { path: "/explore", label: "영화·공연", mobileLabel: "영화·공연", icon: Clapperboard },
   { path: "/commute", label: "출퇴근 동선", mobileLabel: "동선", icon: ArrowLeftRight },
+  { path: "/place-commute", label: "출퇴근 동선 · 장소", mobileLabel: "장소 동선", icon: MapPin },
 ];
 </script>
 
@@ -133,7 +138,7 @@ const nav = [
           <component :is="item.icon" :size="19" :stroke-width="1.8" class="rail-icon" />
           <span v-if="!collapsed" class="rail-label">{{ item.label }}</span>
           <span
-            v-if="!collapsed && item.path === '/commute' && commuteBadge"
+            v-if="!collapsed && item.path === activePath && commuteBadge"
             class="rail-mini-badge"
           >
             {{ commuteBadge }}
@@ -180,7 +185,7 @@ const nav = [
         />
       </RouterLink>
       <div class="mobile-top-actions">
-        <RouterLink v-if="commuteBadge" to="/commute" class="mobile-route-chip">
+        <RouterLink v-if="commuteBadge" :to="activePath" class="mobile-route-chip">
           {{ commuteBadge }}
         </RouterLink>
         <RouterLink class="profile" :to="s.user ? '/account' : '/login'">
@@ -226,7 +231,7 @@ const nav = [
             <RouterLink to="/">홈 · 탐색</RouterLink>
             <RouterLink to="/chat">AI 주말 코스</RouterLink>
             <RouterLink to="/records">월간 충전 기록</RouterLink>
-            <RouterLink to="/commute">동선 설정</RouterLink>
+            <RouterLink :to="activePath">동선 설정</RouterLink>
           </nav>
           <p class="footer-copy">© 2026 Bbattery. All rights reserved.</p>
         </div>
@@ -237,7 +242,7 @@ const nav = [
   <!-- 모바일 하단 탭바 -->
   <nav class="mobile-nav" aria-label="모바일 메뉴">
     <RouterLink
-      v-for="item in nav.slice(0, 3)"
+      v-for="item in [...nav.slice(0, 3), ...nav.filter(item => item.path === '/place-commute')]"
       :key="item.path"
       :to="item.path"
       :class="{ active: route.path === item.path }"

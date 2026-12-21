@@ -38,4 +38,21 @@ public interface CommuteMapper {
     void delete(String id);
 
     record CommuteRow(String workStationId, String homeStationId, Transport transport, Category avoidCategory) {}
+
+    @Select("SELECT profile, active FROM user_place_commutes WHERE user_id = #{id}")
+    PlaceRow place(String id);
+
+    record PlaceRow(String profile, boolean active) {}
+
+    @Insert("""
+            INSERT INTO user_place_commutes (user_id, profile, active) VALUES (#{id}, #{profile}, TRUE) AS incoming
+            ON DUPLICATE KEY UPDATE profile = incoming.profile, active = TRUE
+            """)
+    void savePlace(@Param("id") String id, @Param("profile") String profile);
+
+    @Update("UPDATE user_place_commutes SET active = FALSE WHERE user_id = #{id}")
+    void deactivatePlace(String id);
+
+    @Delete("DELETE FROM user_place_commutes WHERE user_id = #{id}")
+    void deletePlace(String id);
 }

@@ -5,6 +5,7 @@ import "leaflet/dist/leaflet.css";
 
 const props = defineProps({
   steps: { type: Array, required: true },
+  commute: Boolean,
   transport: { type: String, default: "WALK" },
 });
 
@@ -14,7 +15,7 @@ const tileFailed = ref(false);
 const usingKakao = ref(false);
 
 let leafletMap, leafletOverlay;
-let kakaoMap;
+let kakaoMap, resizeObserver;
 let kakaoObjects = [];
 let drawSeq = 0;
 
@@ -159,11 +160,16 @@ async function drawKakao() {
 }
 
 async function drawLeaflet() {
-  if (!leafletOverlay || !props.steps?.length) return;
+  if (!leafletOverlay) return;
   const seq = ++drawSeq;
   leafletOverlay.clearLayers();
+  if (!props.steps.length) {
+    if (props.commute) leafletMap.setView([37.5665, 126.978], 11, { animate: false });
+    return;
+  }
+  const size = props.commute ? 30 : 26;
   const coordinates = props.steps.map((s) => [Number(s.latitude), Number(s.longitude)]);
-  const segments = await fetchRealSegments(coordinates);
+  const segments = props.commute ? [] : await fetchRealSegments(coordinates);
   if (seq !== drawSeq || !leafletOverlay) return;
 
   for (const seg of segments) {
@@ -176,18 +182,14 @@ async function drawLeaflet() {
   }
 
   props.steps.forEach((step, index) => {
+    const className = props.commute
+      ? `geo-pin commute-pin ${step.stepNo === "직장" ? "work-pin" : "home-pin"}`
+      : "geo-pin";
     const tooltip = document.createElement("span");
     tooltip.textContent = step.name;
     L.marker(coordinates[index], {
-      icon: L.divIcon({
-        className: "geo-pin",
-        html: String(step.stepNo),
-        iconSize: [26, 26],
-        iconAnchor: [13, 13],
-      }),
-    })
-      .bindTooltip(tooltip)
-      .addTo(leafletOverlay);
+      icon: L.divIcon({ className, html: escapeHtml(step.stepNo), iconSize: [size, size], iconAnchor: [size / 2, size / 2] }),
+    }).bindTooltip(tooltip).addTo(leafletOverlay);
   });
   leafletMap.fitBounds(coordinates, { maxZoom: 16, padding: [28, 28] });
 }
@@ -215,7 +217,7 @@ function initLeaflet() {
 }
 
 onMounted(async () => {
-  if (kakaoKey) {
+  if (kakaoKey && !props.commute) {
     try {
       const kakao = await loadKakaoSdk(kakaoKey);
       const first = props.steps?.[0];
@@ -234,6 +236,10 @@ onMounted(async () => {
     }
   }
   initLeaflet();
+  if (props.commute) {
+    resizeObserver = new ResizeObserver(() => leafletMap.invalidateSize({ animate: false }));
+    resizeObserver.observe(element.value);
+  }
 });
 
 watch(
@@ -244,12 +250,13 @@ watch(
 
 onBeforeUnmount(() => {
   clearKakao();
+  resizeObserver?.disconnect();
   leafletMap?.remove();
 });
 </script>
 
 <template>
-  <div ref="element" class="route-map" aria-label="코스 방문지 지도"></div>
+  <div ref="element" class="route-map" :aria-label="commute ? '출퇴근 역 지도' : '코스 방문지 지도'"></div>
   <p v-if="tileFailed" class="note">배경 지도를 불러오지 못했습니다.</p>
 </template>
 

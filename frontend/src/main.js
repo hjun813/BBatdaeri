@@ -11,6 +11,7 @@ import Chat from "./Chat.vue";
 import { useApp } from "./store";
 import "./style.css";
 const routes = [
+  { path: "/place-commute", component: () => import("./PlaceCommute.vue"), meta: { auth: true } },
   { path: "/", component: Home },
   { path: "/login", component: Account },
   { path: "/account", component: Account, meta: { auth: true } },

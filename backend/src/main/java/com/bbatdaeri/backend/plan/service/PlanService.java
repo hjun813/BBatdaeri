@@ -9,6 +9,7 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -771,7 +772,7 @@ public class PlanService {
             if (status == Status.ACTIVE && !current.endsAt().equals(step.leaveAt())) {
                 status = Status.STALE;
             }
-            info = new SessionInfo(current.sessionId(), current.kind(), start, end, current.bookingUrl(), status);
+            info = new SessionInfo(current.sessionId(), current.kind(), start, end, current.bookingUrl(), status, current.bookingLinks());
             category = current.kind().name();
         }
         return new Step(step.stepNo(), step.placeId(), step.name(), category, step.latitude(), step.longitude(),

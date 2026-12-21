@@ -1613,7 +1613,8 @@ input:read-only {
    ========================================================================== */
 .commute-card {
   max-width: 640px;
-  margin: 8px auto;
+  width: 100%;
+  margin: 0 auto;
   padding: 32px;
 }
 
@@ -1725,6 +1726,50 @@ input:read-only {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+main:has(> .commute-layout) {
+  max-width: 1520px;
+  container-type: inline-size;
+}
+
+.commute-layout {
+  display: grid;
+  max-width: 1190px;
+  grid-template-columns: min(55%, 640px) 1fr;
+  gap: 24px;
+  margin: 8px auto;
+}
+
+.station-map {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 526px);
+  aspect-ratio: 1;
+  margin-top: 128px;
+  align-self: start;
+  min-width: 0;
+  isolation: isolate;
+  text-align: center;
+}
+
+.commute-layout .station-map .route-map {
+  flex: 1;
+  margin: 0;
+}
+
+@container (max-width: 960px) {
+  .commute-layout {
+    grid-template-columns: 1fr;
+    max-width: 640px;
+  }
+
+  .station-map {
+    margin: 0;
+    width: 100%;
+    aspect-ratio: auto;
+    height: clamp(280px, 60cqi, 380px);
+  }
 }
 
 .station-fields {
@@ -2454,6 +2499,20 @@ input:read-only {
   font-size: 13px;
   color: var(--text-muted);
   margin-top: 16px;
+}
+
+.geo-pin.commute-pin {
+  font-size: 11px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px #0003;
+}
+
+.geo-pin.work-pin {
+  background: #1d4ed8;
+}
+
+.geo-pin.home-pin {
+  background: #c2410c;
 }
 
 .geo-pin {
@@ -5211,6 +5270,31 @@ main.is-fullbleed-main {
   gap: 3px;
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.session-card.list-item {
+  display: flow-root;
+}
+
+.session-poster {
+  float: left;
+  width: min(28%, 96px);
+  margin-right: 16px;
+  border-radius: 8px;
+}
+
+.event-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+}
+
+.event-poster:has(.event-cover:not([hidden])) .event-poster-kind {
+  background: rgba(0, 0, 0, 0.6);
 }
 
 .mt-event-poster {

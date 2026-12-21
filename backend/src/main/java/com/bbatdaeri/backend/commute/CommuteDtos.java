@@ -15,4 +15,28 @@ public final class CommuteDtos {
                                @Schema(example = "WALK") Transport transport, Category avoidCategory) {}
 
     public record Commute(Station workStation, Station homeStation, Transport transport, Category avoidCategory) {}
+
+    public record Place(String name, String address, Double lat, Double lng) {
+        Station asPoint() {
+            return new Station(null, name, null, null, lat, lng);
+        }
+    }
+
+    public enum AvoidTag { WAITING, NOISY_BAR, TRANSFERS, OUTDOOR_COLD }
+
+    public record PlaceProfile(java.util.List<Place> places, Transport transport, java.util.List<AvoidTag> avoidTags) {
+        Commute asCommute() {
+            Category category = null;
+            for (var tag : avoidTags) {
+                category = switch (tag) {
+                    case WAITING -> Category.FOOD;
+                    case NOISY_BAR -> Category.RESTAURANT;
+                    case OUTDOOR_COLD -> Category.OUTDOOR;
+                    case TRANSFERS -> null;
+                };
+                if (category != null) break;
+            }
+            return new Commute(places.get(0).asPoint(), places.get(1).asPoint(), transport, category);
+        }
+    }
 }

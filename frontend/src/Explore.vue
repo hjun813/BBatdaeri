@@ -1,4 +1,6 @@
 <script setup>
+import BookingLinks from "./BookingLinks.vue";
+import MovieGuide from "./MovieGuide.vue";
 import { ref, onMounted } from "vue";
 import { useApp, useAction, seoulDate, clock } from "./store";
 import TossEmoji from "./TossEmoji.vue";
@@ -14,7 +16,13 @@ const kinds = [
   { value: "PERFORMANCE", label: "공연", emoji: "🎭" },
 ];
 
+const selectedDate = ref(day.value);
+function selectMovieDate(date) {
+  day.value = date;
+  run(loadSessions);
+}
 async function loadSessions() {
+  selectedDate.value = day.value;
   items.value = [];
   items.value = await s.api(
     "/event-sessions?" +
@@ -72,7 +80,7 @@ onMounted(() => run(loadSessions));
         </div>
       </div>
     </div>
-    <p v-else-if="!items.length" class="card list-item">
+    <p v-else-if="!items.length && kind !== 'MOVIE'" class="card list-item">
       해당 날짜에 확인된 회차가 없습니다.
     </p>
     <article
@@ -91,16 +99,9 @@ onMounted(() => run(loadSessions));
       <div class="explore-session-body">
         <h2>{{ clock(item.session.startsAt) }} · {{ item.title }}</h2>
         <p>{{ item.venueName }} · {{ clock(item.session.endsAt) }} 종료</p>
-        <a
-          v-if="item.session.bookingUrl"
-          class="text-btn"
-          :href="item.session.bookingUrl"
-          target="_blank"
-          rel="noopener"
-        >
-          예매처 열기 ↗
-        </a>
+        <BookingLinks :session="item.session" trigger-class="text-btn" />
       </div>
     </article>
+    <MovieGuide v-if="kind === 'MOVIE'" :date="selectedDate" @select="selectMovieDate" />
   </div>
 </template>

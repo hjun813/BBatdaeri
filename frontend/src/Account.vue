@@ -1,5 +1,6 @@
 <script setup>
 import AddressField from "./AddressField.vue";
+import RouteMap from "./RouteMap.vue";
 import { ref, reactive, computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -62,6 +63,7 @@ function shortLine(lineName) {
 }
 
 function stationWithSuffix(name) {
+  if (s.commute?.isPlace) return name;
   if (!name) return "";
   const base = shortStation(name);
   return base.endsWith("역") ? base : base + "역";
@@ -85,7 +87,7 @@ const isCommuteDirty = computed(
 );
 
 const canSaveCommute = computed(
-  () => !!form.work && !!form.home && isCommuteDirty.value && !busy.value,
+  () => !!form.work && !!form.home && (isCommuteDirty.value || s.commute?.isPlace) && !busy.value,
 );
 
 const isNicknameDirty = computed(
@@ -99,10 +101,16 @@ const activeTransport = computed(
     transportOptions.find((t) => t.key === form.transport) ?? transportOptions[0],
 );
 
+const stationSteps = computed(() => [
+  ...(form.work ? [{ ...form.work, stepNo: "직장" }] : []),
+  ...(form.home ? [{ ...form.home, stepNo: "집" }] : []),
+]);
+
 const commuteShortSummary = computed(() => {
   const work = s.commute?.workStation?.name;
   const home = s.commute?.homeStation?.name;
   if (!work || !home) return "출퇴근 동선 미설정";
+  if (s.commute?.isPlace) return `${work} → ${home} 출퇴근러`;
   return `${shortStation(work)} → ${shortStation(home)} 출퇴근러`;
 });
 
@@ -129,7 +137,13 @@ function mapTagsToApiCategory(tags) {
 onMounted(() => {
   if (route.path === "/commute") {
     run(async () => {
-      const current = await s.loadCommute();
+      const [current] = await Promise.all([
+        s.api("/users/me/commute").catch(e => {
+          if (e.code !== "COMMUTE_NOT_FOUND") throw e;
+          return null;
+        }),
+        s.loadCommute(),
+      ]);
       if (current) {
         form.work = current.workStation;
         form.home = current.homeStation;
@@ -192,7 +206,7 @@ function submit() {
       router.replace(next);
     } else if (route.path === "/commute") {
       if (!form.work || !form.home)
-        throw Error("회사와 집 근처 역을 모두 선택해 주세요.");
+        throw Error("직장과 집 근처 역을 모두 선택해 주세요.");
       await s.api("/users/me/commute", "PUT", {
         workStationId: form.work.stationId,
         homeStationId: form.home.stationId,
@@ -293,16 +307,17 @@ function exit(remove) {
   </section>
 
   <!-- 출퇴근 동선 설정 -->
-  <section v-else-if="route.path === '/commute'" class="card commute-card">
+  <div v-else-if="route.path === '/commute'" class="commute-layout">
+  <section class="card commute-card">
     <div class="commute-header">
       <span class="eyebrow">퇴근길 맞춤 기준</span>
       <h1>출퇴근 동선 설정</h1>
-      <p>회사에서 집으로 향하는 경로에 맞춰 동선 이탈이 적은 코스를 추천해 드려요.</p>
+      <p>직장에서 집으로 향하는 경로에 맞춰 동선 이탈이 적은 코스를 추천해 드려요.</p>
     </div>
 
     <div class="commute-preview" aria-live="polite">
       <div class="preview-node">
-        <span class="preview-role">회사</span>
+        <span class="preview-role">직장</span>
         <div class="preview-station">
           <span
             v-if="form.work"
@@ -345,9 +360,9 @@ function exit(remove) {
     <form class="commute-form" @submit.prevent="submit">
       <div class="station-fields">
         <AddressField
-          title="회사"
+          title="직장"
           kind="work"
-          placeholder="회사 근처 역 검색 (예: 역삼)"
+          placeholder="직장 근처 역 검색 (예: 역삼)"
           v-model="form.work"
         />
         <AddressField
@@ -424,12 +439,16 @@ function exit(remove) {
             ? "저장하는 중…"
             : isCommuteDirty
               ? "동선 저장하기"
-              : "변경된 내용이 없어요"
+              : s.commute?.isPlace && form.work && form.home ? "이 동선으로 추천받기" : "변경된 내용이 없어요"
         }}
       </button>
     </form>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
   </section>
+  <aside class="station-map">
+    <RouteMap :steps="stationSteps" commute />
+  </aside>
+  </div>
 
   <!-- 마이페이지: 섹션 기반 계정 대시보드 (max-w: 680px) -->
   <div v-else class="account-dashboard">
@@ -531,7 +550,7 @@ function exit(remove) {
             아직 출퇴근 동선이 등록되지 않았어요. 회사·집 근처 역을 설정해 보세요.
           </p>
         </div>
-        <RouterLink class="btn-neutral settings-edit-btn" to="/commute">
+        <RouterLink class="btn-neutral settings-edit-btn" :to="s.commute?.isPlace ? '/place-commute' : '/commute'">
           {{ s.commute ? "수정" : "설정" }}
         </RouterLink>
       </div>

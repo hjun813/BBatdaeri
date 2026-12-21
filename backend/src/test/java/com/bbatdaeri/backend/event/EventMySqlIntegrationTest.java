@@ -129,6 +129,7 @@ class EventMySqlIntegrationTest {
                 }
                 respond(request, 200, """
                         <dbs><db><mt20id>PF2026</mt20id><mt10id>FC2026</mt10id><prfnm>검증 공연</prfnm>
+                        <poster>http://example.org/show.jpg</poster>
                         <prfpdfrom>%s</prfpdfrom><prfpdto>%s</prfpdto><prfstate>공연예정</prfstate>
                         <dtguidance>매일(19:00,21:00)</dtguidance><prfruntime>1시간 30분</prfruntime></db></dbs>
                         """.formatted(day, day));
@@ -147,6 +148,8 @@ class EventMySqlIntegrationTest {
             assertEquals(2, kopis.run());
             assertEquals(2, kopis.run());
             assertEquals(2, kopisSessionCount());
+            assertEquals("https://example.org/show.jpg", database.queryForObject(
+                    "SELECT poster_url FROM events WHERE source_type = 'KOPIS' AND title = '검증 공연'", String.class));
             fail.set(true);
             assertThrows(IllegalStateException.class, kopis::run);
             assertEquals(2, kopisSessionCount());

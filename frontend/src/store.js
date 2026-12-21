@@ -265,7 +265,8 @@ export const useApp = defineStore("planner", () => {
   }
   async function loadCommute() {
     try {
-      const data = await api("/users/me/commute");
+      const data = await api("/users/me/active-commute");
+      data.isPlace = !data.workStation.stationId;
       commute.value = data;
       return data;
     } catch (failure) {

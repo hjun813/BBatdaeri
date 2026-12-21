@@ -15,7 +15,7 @@ public interface EventMapper {
                         WHEN s.status = 'STALE' OR NOT p.is_active THEN 'STALE'
                         WHEN UTC_TIMESTAMP(6) >= s.starts_at THEN 'STARTED'
                         WHEN UTC_TIMESTAMP(6) >= s.fresh_until THEN 'STALE'
-                        ELSE 'ACTIVE' END AS status
+                        ELSE 'ACTIVE' END AS status, e.booking_links AS booking_links_json
             FROM event_sessions s JOIN events e ON e.event_id = s.event_id
             JOIN places p ON p.place_id = s.venue_id
             """;
@@ -31,13 +31,14 @@ public interface EventMapper {
     void upsertVenue(@Param("id") String placeId, @Param("source") String source, @Param("venue") Venue venue);
 
     @Insert("""
-            INSERT INTO events (event_id, source_type, external_id, kind, title, poster_url)
-            VALUES (#{id}, #{source}, #{externalId}, #{kind}, #{title}, #{posterUrl}) AS incoming
-            ON DUPLICATE KEY UPDATE title = incoming.title,
-                                    poster_url = COALESCE(incoming.poster_url, events.poster_url)
+            INSERT INTO events (event_id, source_type, external_id, kind, title, poster_url, booking_links)
+            VALUES (#{id}, #{source}, #{externalId}, #{kind}, #{title}, #{posterUrl}, #{links}) AS incoming
+            ON DUPLICATE KEY UPDATE title = incoming.title, poster_url = COALESCE(incoming.poster_url, events.poster_url),
+                booking_links = incoming.booking_links
             """)
     void upsertEvent(@Param("id") String eventId, @Param("source") Source source, @Param("externalId") String externalId,
-                     @Param("kind") Kind kind, @Param("title") String title, @Param("posterUrl") String posterUrl);
+                     @Param("kind") Kind kind, @Param("title") String title, @Param("posterUrl") String posterUrl,
+                     @Param("links") String links);
 
     @Insert("""
             INSERT INTO event_sessions (session_id, event_id, venue_id, starts_at, ends_at, fresh_until, status, booking_url)

@@ -123,6 +123,7 @@ public class AuthService {
         if (mapper.lockAccount(userId) == null) {
             throw ApiException.unauthorized("로그인이 필요합니다.");
         }
+        commutes.deletePlace(userId);
         commutes.delete(userId);
         mapper.deleteChatHistory(userId);
         mapper.deleteAccount(userId);

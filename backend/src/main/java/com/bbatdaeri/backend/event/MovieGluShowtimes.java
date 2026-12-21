@@ -134,7 +134,7 @@ class MovieGluShowtimes {
             String sessionId = venueId + "-" + filmId + "-" + start.toEpochSecond();
             results.putIfAbsent(sessionId, new SessionView(title, posterUrl, venueId, details.path("cinema_name").asText(),
                     cinema.areaCode(), details.path("lat").asDouble(), details.path("lng").asDouble(),
-                    new SessionInfo(sessionId, Kind.MOVIE, start, end, null, Status.ACTIVE)));
+                    new SessionInfo(sessionId, Kind.MOVIE, start, end, null, Status.ACTIVE, List.of())));
         } catch (DateTimeParseException ignored) {
             // Incomplete supplier entries cannot be presented as reliable showtimes.
         }

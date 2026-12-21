@@ -68,14 +68,30 @@ class KopisImport {
         throw new IllegalStateException("KOPIS 전체 페이지를 확인할 수 없습니다.");
     }
 
+    static List<BookingLink> bookingLinks(Element show) {
+        var links = new LinkedHashMap<String, BookingLink>();
+        var urls = show.getElementsByTagName("relateurl");
+        for (int i = 0; i < urls.getLength(); i++) {
+            var node = urls.item(i);
+            String url = EventImport.safeUrl(node.getTextContent().strip());
+            if (url == null) continue;
+            String name = value((Element) node.getParentNode(), "relatenm");
+            if (name.isBlank()) name = java.net.URI.create(url).getHost();
+            links.putIfAbsent(url, new BookingLink(name, url));
+        }
+        return List.copyOf(links.values());
+    }
+
     private PerformanceUpdate performance(String id, Element show, LocalDate today, LocalDate until,
                                           Map<String, Venue> venues) {
         if (!id.equals(value(show, "mt20id"))) {
             throw new IllegalStateException("조회한 공연 ID가 KOPIS 응답과 다릅니다.");
         }
+        var links = bookingLinks(show);
+        String poster = value(show, "poster").replaceFirst("^http://", "https://");
         String state = value(show, "prfstate");
         if (state.contains("취소")) {
-            return new PerformanceUpdate(id, true, List.of());
+            return new PerformanceUpdate(id, true, List.of(), links);
         }
         String venueId = value(show, "mt10id");
         int runtime = KopisSchedule.minutes(value(show, "prfruntime"));
@@ -83,21 +99,16 @@ class KopisImport {
         List<Input> sessions = new ArrayList<>();
         if (!(state.equals("공연중") || state.equals("공연예정")) || venueId.isEmpty()
                 || runtime < 1 || runtime > 720 || schedule.isEmpty()) {
-            return new PerformanceUpdate(id, false, sessions);
+            return new PerformanceUpdate(id, false, sessions, links);
         }
         var venue = venues.computeIfAbsent(venueId, this::venue);
         if (venue.latitude() == null || venue.longitude() == null) {
-            return new PerformanceUpdate(id, false, sessions);
+            return new PerformanceUpdate(id, false, sessions, links);
         }
         try {
             LocalDate from = LocalDate.parse(value(show, "prfpdfrom"), DAY);
             LocalDate last = LocalDate.parse(value(show, "prfpdto"), DAY);
-            String url = EventImport.safeUrl(value(show, "relateurl"));
-            String rawPoster = value(show, "poster");
-            if (rawPoster.startsWith("http://www.kopis.or.kr/")) {
-                rawPoster = "https://" + rawPoster.substring("http://".length());
-            }
-            String poster = EventImport.safeUrl(rawPoster);
+            String url = links.isEmpty() ? null : links.getFirst().url();
             String title = value(show, "prfnm");
             Venue hall = hall(show, venue);
             for (LocalDate date = from.isAfter(today) ? from : today; date.isBefore(until) && !date.isAfter(last); date = date.plusDays(1)) {
@@ -112,7 +123,7 @@ class KopisImport {
         } catch (DateTimeParseException invalidProviderDate) {
             // Leave the previous occurrences unavailable until the source has a clear schedule again.
         }
-        return new PerformanceUpdate(id, false, sessions);
+        return new PerformanceUpdate(id, false, sessions, links);
     }
 
     private Venue hall(Element show, Venue venue) {

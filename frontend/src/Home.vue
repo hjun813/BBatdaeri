@@ -17,6 +17,7 @@ import {
   courseLink,
 } from "./store";
 import Options from "./Options.vue";
+import MovieGuide from "./MovieGuide.vue";
 import TossEmoji from "./TossEmoji.vue";
 import ChargingLoader from "./ChargingLoader.vue";
 import ExploreMap from "./ExploreMap.vue";
@@ -184,6 +185,7 @@ function shortLine(lineName) {
 }
 
 function stationLabel(name) {
+  if (commute.value?.isPlace) return name;
   if (!name) return "";
   const clean = shortStation(name);
   return clean.endsWith("역") ? clean : clean + "역";
@@ -333,6 +335,7 @@ const groupedEvents = computed(() => {
         venueName: item.venueName,
         posterUrl: item.posterUrl || null,
         kind: item.session?.kind || "MOVIE",
+        posterUrl: item.posterUrl,
         sessions: [],
       });
     } else if (!map.get(key).posterUrl && item.posterUrl) {
@@ -502,7 +505,7 @@ function create() {
         throw Error(
           "현재 위치 오차가 약 " +
             Math.ceil(accuracy / 1000) +
-            "km예요. 위치를 다시 확인하거나 저장한 회사 근처 역을 출발지로 선택해 주세요.",
+            "km예요. 위치를 다시 확인하거나 저장한 직장을 출발지로 선택해 주세요.",
         );
       }
       const trip = { origin, returnTo };
@@ -643,19 +646,19 @@ function create() {
       <div class="mt-panel-header">
         <!-- 상단 지역/동선 타이틀 (Mindtrip 'Seoul ⌄' 스타일) -->
         <div class="mt-location-row">
-          <RouterLink to="/commute" class="mt-location-title">
+          <RouterLink :to="commute?.isPlace ? '/place-commute' : '/commute'" class="mt-location-title">
             <template v-if="commute">
               <span
                 class="line-dot"
                 :style="{ backgroundColor: lineColor(commute.workStation.lineName) }"
               ></span>
-              <span>{{ shortStation(commute.workStation.name) }}</span>
+              <span>{{ commute.isPlace ? commute.workStation.name : shortStation(commute.workStation.name) }}</span>
               <ArrowRight :size="16" :stroke-width="2.2" class="mt-loc-arrow" />
               <span
                 class="line-dot"
                 :style="{ backgroundColor: lineColor(commute.homeStation.lineName) }"
               ></span>
-              <span>{{ shortStation(commute.homeStation.name) }}</span>
+              <span>{{ commute.isPlace ? commute.homeStation.name : shortStation(commute.homeStation.name) }}</span>
             </template>
             <template v-else>
               <span>서울 퇴근길</span>
@@ -782,7 +785,7 @@ function create() {
                   출발 위치
                   <select v-model="source">
                     <option value="commute">
-                      회사 근처 역 ({{ stationLabel(commute.workStation.name) }})
+                      {{ commute.isPlace ? "직장" : "회사 근처 역" }} ({{ stationLabel(commute.workStation.name) }})
                     </option>
                     <option value="current">현재 위치 (GPS)</option>
                   </select>
@@ -1003,6 +1006,7 @@ function create() {
             </div>
           </section>
 
+          <MovieGuide v-if="activeTab === 'ALL' || activeTab === 'EVENTS'" />
           <!-- 영화·공연 쉘프 (ALL 또는 EVENTS 탭) -->
           <section
             v-if="(activeTab === 'ALL' || activeTab === 'EVENTS') && groupedEvents.length"
@@ -1041,6 +1045,9 @@ function create() {
                   >
                     <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="32" />
                   </div>
+                  <img v-if="ev.posterUrl" :key="ev.posterUrl" :src="ev.posterUrl"
+                    class="event-cover" alt="" loading="lazy" referrerpolicy="no-referrer"
+                    @error="$event.target.hidden = true" />
                 </div>
                 <div class="shelf-body">
                   <h3>{{ ev.title }}</h3>
@@ -1067,7 +1074,7 @@ function create() {
           </section>
 
           <div
-            v-if="!shelves.length && !groupedEvents.length"
+            v-if="activeTab !== 'EVENTS' && !shelves.length && !groupedEvents.length"
             class="mt-empty-state"
           >
             <p>조건에 맞는 장소가 없어요. 검색어나 카테고리를 변경해 보세요.</p>

@@ -1,4 +1,5 @@
 <script setup>
+import BookingLinks from "./BookingLinks.vue";
 import { ref, computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -500,16 +501,7 @@ onMounted(() =>
               </div>
 
               <div class="step-footer-right">
-                <a
-                  v-if="step.eventSession?.bookingUrl"
-                  class="step-link-btn is-primary"
-                  :href="step.eventSession.bookingUrl"
-                  target="_blank"
-                  rel="noopener"
-                >
-                  <span>예매처 열기</span>
-                  <ExternalLink :size="12" :stroke-width="2.1" />
-                </a>
+                <BookingLinks :session="step.eventSession" trigger-class="step-link-btn is-primary" />
                 <a
                   class="step-link-btn"
                   target="_blank"
