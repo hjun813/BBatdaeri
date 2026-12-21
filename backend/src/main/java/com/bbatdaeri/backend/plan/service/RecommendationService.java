@@ -29,7 +29,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Service
 public class RecommendationService {
@@ -92,15 +91,17 @@ public class RecommendationService {
         }
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
         List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
-        if (afterWork && stops == 2 && (conditions.categories() == null || conditions.categories().isEmpty())) {
-            // Search both groups so nearby restaurants cannot fill the entire SQL candidate limit.
-            List<Candidate> meals = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
-                    List.of(Category.FOOD.name()), conditions.avoidCategory(), shownPlaces);
-            List<Candidate> sights = plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
-                    List.of(Category.CULTURE.name(), Category.ATTRACTION.name(), Category.OUTDOOR.name()), conditions.avoidCategory(), shownPlaces);
+        boolean mixedAfterWork = afterWork && stops == 2
+                && (conditions.categories() == null || conditions.categories().isEmpty());
+        if (mixedAfterWork) {
+            // Each activity gets a candidate budget even when the nearest places are mostly one type.
             var known = candidates.stream().map(Candidate::placeId).collect(Collectors.toSet());
-            Stream.concat(meals.stream(), sights.stream()).filter(place -> known.add(place.placeId()))
-                    .map(Visit::regular).forEach(available::add);
+            for (Category category : List.of(Category.FOOD, Category.RESTAURANT, Category.CULTURE,
+                    Category.ATTRACTION, Category.OUTDOOR, Category.SHOPPING)) {
+                plans.candidates(conditions.areaCode(), origin.latitude(), origin.longitude(),
+                                List.of(category.name()), conditions.avoidCategory(), shownPlaces).stream()
+                        .filter(place -> known.add(place.placeId())).map(Visit::regular).forEach(available::add);
+            }
         }
         if (conditions.categories() != null) {
             double latitudeRadius = radius / 111.0;
@@ -150,7 +151,7 @@ public class RecommendationService {
                 .filter(step -> demoIds.contains(step.placeId())).count());
         Comparator<Plan> rank = priority.thenComparingInt(Plan::totalMinutes);
         if (diversify) {
-            return distinctOptions(options, byDemoCount, rank, limit, recentPlaceIds);
+            return distinctOptions(options, byDemoCount, rank, limit, recentPlaceIds, mixedAfterWork);
         }
         return options.stream().sorted(byDemoCount.thenComparing(rank)).limit(limit).toList();
     }
@@ -206,7 +207,8 @@ public class RecommendationService {
     }
 
     private List<Plan> distinctOptions(List<Plan> candidates, Comparator<Plan> byDemoCount,
-                                       Comparator<Plan> rank, int limit, Set<String> recentPlaceIds) {
+                                       Comparator<Plan> rank, int limit, Set<String> recentPlaceIds,
+                                       boolean preferCombinedRoutes) {
         Set<String> shownPlaces = new HashSet<>();
         List<Plan> selected = new ArrayList<>();
         Set<String> recent = recentPlaceIds == null ? Set.of() : recentPlaceIds;
@@ -218,7 +220,9 @@ public class RecommendationService {
                 .filter(step -> recent.contains(step.placeId())).count());
         Comparator<Plan> byVariety = Comparator.comparingInt(plan ->
                 travelBurden(plan) + jitter.getOrDefault(plan.planId(), 0));
-        var order = byDemoCount
+        Comparator<Plan> firstPriority = preferCombinedRoutes
+                ? byDemoCount.thenComparingInt(plan -> -plan.steps().size()) : byDemoCount;
+        var order = firstPriority
                 .thenComparingLong(plan -> plan.steps().stream()
                         .filter(step -> shownPlaces.contains(step.placeId())).count())
                 .thenComparing(byRecent)

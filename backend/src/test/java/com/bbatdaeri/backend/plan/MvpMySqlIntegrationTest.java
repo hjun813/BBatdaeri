@@ -72,8 +72,9 @@ class MvpMySqlIntegrationTest {
         }
         Session owner = signupAndLogin();
         String input = """
-                {"contextType":"AFTER_WORK","fatigueLevel":"MEDIUM","availableMinutes":120,
-                 "origin":{"latitude":33.450,"longitude":126.570},"visitAt":"2027-01-08T17:30:00+09:00"}
+                {"contextType":"AFTER_WORK","fatigueLevel":"LOW","availableMinutes":240,
+                 "origin":{"latitude":33.450,"longitude":126.570},"returnTo":{"latitude":33.450,"longitude":126.570},
+                 "visitAt":"2027-01-08T17:30:00+09:00"}
                 """;
         JsonNode options = read(send(post(PLANS).param("optionCount", "3"), owner, input, "diversity", 201)).path("options");
         assertEquals(3, options.size());
@@ -86,6 +87,14 @@ class MvpMySqlIntegrationTest {
             for (JsonNode step : steps) {
                 assertTrue(shown.add(step.path("placeId").asText()));
             }
+        }
+
+        String shortInput = input.replace("\"availableMinutes\":240", "\"availableMinutes\":60");
+        var shortOptions = read(send(post(PLANS).param("optionCount", "3"), owner, shortInput, "short-options", 201))
+                .path("options");
+        assertEquals(3, shortOptions.size());
+        for (JsonNode option : shortOptions) {
+            assertEquals(1, option.path("steps").size());
         }
     }
 

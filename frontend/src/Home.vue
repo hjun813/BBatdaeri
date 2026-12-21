@@ -856,7 +856,7 @@ function create() {
                 height="38"
               />
               <div>
-                <h2>빳대리의 퇴근 제안서 ({{ picks.length }}안)</h2>
+                <h2>빳대리의 퇴근 제안서<span v-if="picks.length"> ({{ picks.length }}안)</span></h2>
                 <p class="mt-section-sub">
                   {{ originDisplayName }} 출발 · {{ clock(result.conditions.visitAt) }} 기준 ·
                   <strong :style="{ color: resultTone.color }">{{ resultTone.label }} 맞춤</strong>
@@ -880,7 +880,7 @@ function create() {
           </div>
 
           <p v-if="!picks.length" class="note">
-            조건에 맞는 코스가 없어요. 조건을 바꿔 다시 추천받아 보세요.
+            조건에 맞는 코스가 없어요. 오늘은 바로 집에 가서 배터리를 채워볼까요?
           </p>
 
           <div v-else class="mt-course-strip">
