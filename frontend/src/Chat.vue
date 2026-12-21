@@ -1,8 +1,16 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { useApp, useAction, planPath } from "./store";
+import {
+  useApp,
+  useAction,
+  planPath,
+  clock,
+  formatDuration,
+  courseLink,
+} from "./store";
 import ChatCourse from "./ChatCourse.vue";
+import RouteMap from "./RouteMap.vue";
 import TossEmoji from "./TossEmoji.vue";
 import ChargingLoader from "./ChargingLoader.vue";
 import {
@@ -12,6 +20,17 @@ import {
   Paperclip,
   Mic,
   ArrowUp,
+  Trash2,
+  Map as MapIcon,
+  LayoutList,
+  Clock,
+  MapPin,
+  Navigation,
+  ArrowRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  BookmarkCheck,
+  BookmarkPlus,
 } from "lucide-vue-next";
 
 const s = useApp(),
@@ -23,7 +42,14 @@ const s = useApp(),
   active = ref(null),
   text = ref(String(route.query.text || "")),
   thread = ref(null),
-  stepCounts = ref({});
+  stepCounts = ref({}),
+  activePlan = ref(null),
+  activePlanSaved = ref(false),
+  savingActivePlan = ref(false),
+  deletingId = ref(null),
+  historyOpen = ref(true),
+  rightTab = ref("board"), // 'board' | 'map'
+  brokenStepImgs = ref({});
 
 const requestId =
   typeof route.query.plan === "string" ? route.query.plan : null;
@@ -41,11 +67,55 @@ const aiLoadingSteps = [
   "빳대리가 최적 코스와 추천 이유를 정리하고 있어요",
 ];
 
+const categoryLabelMap = {
+  CAFE: "카페 · 티타임",
+  RESTAURANT: "식사 · 맛집",
+  FOOD: "맛집 · 카페",
+  CULTURE: "문화 · 전시",
+  SHOPPING: "쇼핑 · 몰링",
+  OUTDOOR: "산책 · 야외",
+  ATTRACTION: "도심 명소",
+  MOVIE: "영화",
+  PERFORMANCE: "공연",
+};
+
+function stepPhoto(step) {
+  if (step.imageUrl && !brokenStepImgs.value[step.placeId]) {
+    return step.imageUrl;
+  }
+  const cat = step.category || "";
+  if (cat === "CAFE") return "/images/cafe.webp";
+  if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
+  if (cat === "OUTDOOR") return "/images/outdoor.webp";
+  if (
+    step.name?.includes("도서관") ||
+    step.name?.includes("서점") ||
+    step.name?.includes("북")
+  ) {
+    return "/images/bookshop.webp";
+  }
+  return "/images/culture.webp";
+}
+
+function markImgBroken(placeId) {
+  brokenStepImgs.value = { ...brokenStepImgs.value, [placeId]: true };
+}
+
+function stayMinutes(step) {
+  if (!step.arriveAt || !step.leaveAt) return 45;
+  const diff = Math.round(
+    (Date.parse(step.leaveAt) - Date.parse(step.arriveAt)) / 60000,
+  );
+  return diff > 0 ? diff : 45;
+}
+
 function agentAvatarFor(msgText) {
   const t = msgText || "";
   if (/카페|커피|디저트|브런치/.test(t)) return "/images/bb_mascot/bb_coffee.png";
-  if (/식당|맛집|밥|저녁|점심|갈비|국밥/.test(t)) return "/images/bb_mascot/bb_restaurant.png";
-  if (/영화|공연|전시|갤러리|아트/.test(t)) return "/images/bb_mascot/bb_movie.png";
+  if (/식당|맛집|밥|저녁|점심|갈비|국밥/.test(t))
+    return "/images/bb_mascot/bb_restaurant.png";
+  if (/영화|공연|전시|갤러리|아트/.test(t))
+    return "/images/bb_mascot/bb_movie.png";
   if (/산책|공원|동선|쇼핑|백화점/.test(t)) return "/images/bb_mascot/bb_map.png";
   return "/images/bb_mascot/bb_basic.png";
 }
@@ -59,9 +129,9 @@ const followUpChips = computed(() => {
       "동선 더 짧은 곳으로 다시 찾아줘",
     ];
   }
-  const lastAssistant = [...messages.value]
-    .reverse()
-    .find((m) => m.role === "ASSISTANT")?.text || "";
+  const lastAssistant =
+    [...messages.value].reverse().find((m) => m.role === "ASSISTANT")?.text ||
+    "";
   if (/카페|커피/.test(lastAssistant)) {
     return [
       "식당도 추가해서 4시간 코스로 짜줘",
@@ -126,24 +196,69 @@ const welcomeCards = computed(() =>
           prompt: "일요일 강남에서 걷기 좋은 공원 산책과 브런치 코스 짜줘",
         },
         {
-          emoji: "☔",
+          emoji: "🛍️",
           tone: "sky",
-          title: "비 오는 날 실내 데이트",
-          desc: "이동 최소화 몰링 코스",
-          prompt: "주말 비 오는 날 이동 최소화한 실내 데이트 코스 추천해줘",
+          title: "반나절 쇼핑·맛집 몰링",
+          desc: "트렌디한 백화점·쇼핑과 맛집 4시간 코스",
+          prompt: "토요일 강남에서 반나절 쇼핑이랑 맛집 4시간 코스 짜줘",
         },
         {
           emoji: "🍜",
           tone: "amber",
           title: "혼자만의 미식 충전",
           desc: "웨이팅 적은 로컬 맛집 투어",
-          prompt: "주말에 혼자 가기 좋은 웨이팅 적은 로컬 맛집과 카페 코스 추천해줘",
+          prompt: "주말에 혼자 가기 좋은 로컬 맛집과 카페 코스 추천해줘",
         },
       ],
 );
 
-function onCourseLoaded({ requestId: reqId, stepCount }) {
+function onCourseLoaded({ requestId: reqId, stepCount, plan, saved }) {
   stepCounts.value = { ...stepCounts.value, [reqId]: stepCount };
+  if (reqId === active.value && plan) {
+    activePlan.value = plan;
+    activePlanSaved.value = !!saved;
+  }
+}
+
+async function saveActivePlanToRecords() {
+  if (!active.value || !activePlan.value || activePlanSaved.value || savingActivePlan.value)
+    return;
+  savingActivePlan.value = true;
+  try {
+    const detail = await s.api(planPath(active.value)).catch(() => null);
+    await s.api(planPath(active.value) + "/confirmation", "PUT", {
+      planId: activePlan.value.planId,
+      expectedPlanId: detail?.confirmation?.planId ?? null,
+    });
+    activePlanSaved.value = true;
+    s.notify("이 안으로 결재 완료! 월간 충전 기록에 저장했습니다.");
+  } catch (e) {
+    error.value = e.message;
+  } finally {
+    savingActivePlan.value = false;
+  }
+}
+
+async function deleteChat(id) {
+  if (deletingId.value || busy.value) return;
+  deletingId.value = id;
+  error.value = "";
+  try {
+    await s.api(planPath(id), "DELETE");
+    chats.value = chats.value.filter((c) => c.requestId !== id);
+    if (active.value === id) {
+      active.value = null;
+      messages.value = [];
+      activePlan.value = null;
+      activePlanSaved.value = false;
+    }
+    s.notify("대화를 삭제했습니다.");
+  } catch (e) {
+    error.value = e.message;
+    s.notify(e.message);
+  } finally {
+    deletingId.value = null;
+  }
 }
 
 onMounted(() =>
@@ -152,9 +267,13 @@ onMounted(() =>
     if (requestId) {
       active.value = requestId;
       messages.value = await s.listAll(planPath(requestId) + "/messages");
-      if (!basePlanId) {
-        const detail = await s.api(planPath(requestId));
-        basePlanId = (detail.confirmedPlan ?? detail.latestPlan)?.planId;
+      const detail = await s.api(planPath(requestId));
+      const initialPlan = detail.confirmedPlan ?? detail.latestPlan;
+      if (!basePlanId) basePlanId = initialPlan?.planId;
+      if (initialPlan) {
+        activePlan.value = initialPlan;
+        activePlanSaved.value =
+          detail?.confirmation?.planId === initialPlan.planId;
       }
       await scroll();
     }
@@ -244,9 +363,17 @@ async function attach(e) {
 
 function choose(id) {
   run(async () => {
+    activePlan.value = null;
+    activePlanSaved.value = false;
     messages.value = await s.listAll(planPath(id) + "/messages");
     active.value = id;
     text.value = "";
+    const detail = await s.api(planPath(id)).catch(() => null);
+    const latest = detail?.confirmedPlan ?? detail?.latestPlan;
+    if (latest) {
+      activePlan.value = latest;
+      activePlanSaved.value = detail?.confirmation?.planId === latest.planId;
+    }
     await scroll();
   });
 }
@@ -254,6 +381,8 @@ function choose(id) {
 function fresh() {
   active.value = null;
   messages.value = [];
+  activePlan.value = null;
+  activePlanSaved.value = false;
   text.value = "";
   error.value = "";
   if (route.query.plan) router.replace("/chat");
@@ -270,7 +399,6 @@ function send() {
   if (!trimmed) return;
   run(async () => {
     const mode = requestId ? "AFTER_WORK" : "WEEKEND";
-    // Optimistically show user message immediately for snappy agent UX
     messages.value = [
       ...messages.value,
       { messageId: "optimistic-" + Date.now(), role: "USER", text: trimmed },
@@ -297,12 +425,16 @@ function send() {
       );
     }
     const data = await s.api(planPath(active.value) + "/messages", "POST", body);
-    if (data.plan && mode === "AFTER_WORK") basePlanId = data.plan.planId;
-    if (data.plan?.steps?.length) {
-      onCourseLoaded({
-        requestId: active.value,
-        stepCount: data.plan.steps.length,
-      });
+    if (data.plan) {
+      if (mode === "AFTER_WORK") basePlanId = data.plan.planId;
+      activePlan.value = data.plan;
+      activePlanSaved.value = false;
+      if (data.plan.steps?.length) {
+        stepCounts.value = {
+          ...stepCounts.value,
+          [active.value]: data.plan.steps.length,
+        };
+      }
     }
     messages.value = await s.listAll(planPath(active.value) + "/messages");
     await scroll();
@@ -312,89 +444,128 @@ function send() {
 </script>
 
 <template>
-  <div class="chat-grid">
-    <!-- 좌측 사이드바 (280px 고정) -->
-    <aside class="card history">
-      <div class="history-top">
+  <div class="chat-workspace" :class="{ 'history-collapsed': !historyOpen }">
+    <!-- 1. 좌측 최근 대화 사이드바 (접기 + 삭제 지원) -->
+    <aside v-if="historyOpen" class="cw-history" aria-label="최근 대화 목록">
+      <div class="cw-history-head">
         <h2>주말 코스 대화</h2>
+        <button
+          type="button"
+          class="cw-icon-btn"
+          title="대화 목록 접기"
+          aria-label="대화 목록 접기"
+          @click="historyOpen = false"
+        >
+          <PanelLeftClose :size="17" :stroke-width="1.9" />
+        </button>
+      </div>
+
+      <div class="cw-history-cta">
         <button
           type="button"
           @click="fresh"
           :disabled="busy"
           class="primary full history-new-btn"
         >
-          <Plus :size="16" :stroke-width="2" aria-hidden="true" />
+          <Plus :size="16" :stroke-width="2.2" aria-hidden="true" />
           <span>새 코스 대화</span>
         </button>
       </div>
 
-      <div class="history-list">
+      <div class="cw-history-list">
         <div v-if="!visibleChats.length" class="history-empty">
           <span class="icon-squircle icon-circle--slate" aria-hidden="true">
             <MessageSquare :size="19" :stroke-width="1.8" />
           </span>
           <strong>아직 저장된 주말 코스가 없어요</strong>
-          <p>오른쪽에서 원하는 동네와 분위기를 말해보세요.</p>
+          <p>가운데 채팅창에서 원하는 동네와 분위기를 말해보세요.</p>
         </div>
 
         <template v-else>
-          <span class="history-section-label">최근 대화</span>
-          <button
-            type="button"
+          <span class="history-section-label">최근 대화 ({{ visibleChats.length }})</span>
+          <div
             v-for="c in visibleChats"
             :key="c.requestId"
-            class="history-item"
-            :disabled="busy || !!route.query.plan"
+            class="cw-history-row"
             :class="{ selected: active === c.requestId }"
-            @click="choose(c.requestId)"
           >
-            <span class="history-item-title">{{ c.lastMessage || "새 주말 코스 대화" }}</span>
-            <span class="history-item-meta">
-              <small v-if="c.updatedAt">{{ age(c.updatedAt) }}</small>
-              <span class="history-badge">
-                {{
-                  stepCounts[c.requestId]
-                    ? stepCounts[c.requestId] + "곳"
-                    : c.contextType === "WEEKEND"
-                      ? "주말 코스"
-                      : "퇴근길"
-                }}
+            <button
+              type="button"
+              class="cw-history-item"
+              :disabled="busy || !!route.query.plan"
+              @click="choose(c.requestId)"
+            >
+              <span class="history-item-title">
+                {{ c.lastMessage || "새 주말 코스 대화" }}
               </span>
-            </span>
-          </button>
+              <span class="history-item-meta">
+                <small v-if="c.updatedAt">{{ age(c.updatedAt) }}</small>
+                <span class="history-badge">
+                  {{
+                    stepCounts[c.requestId]
+                      ? stepCounts[c.requestId] + "곳"
+                      : c.contextType === "WEEKEND"
+                        ? "주말 코스"
+                        : "퇴근길"
+                  }}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="cw-del-btn"
+              title="대화 삭제"
+              aria-label="이 대화 삭제"
+              :disabled="deletingId === c.requestId || busy"
+              @click.stop="deleteChat(c.requestId)"
+            >
+              <Trash2 :size="14" :stroke-width="1.9" />
+            </button>
+          </div>
         </template>
       </div>
     </aside>
 
-    <!-- 우측 채팅 워크스페이스 -->
-    <section class="card chat">
-      <header class="chat-header">
-        <span class="icon-squircle icon-circle--emerald" aria-hidden="true">
-          <Sparkles :size="20" :stroke-width="1.8" />
-        </span>
-        <div>
-          <h2>AI 빳대리 {{ route.query.plan ? "퇴근길" : "주말" }} 플래너</h2>
-          <p>
-            {{
-              route.query.plan
-                ? "바꾸고 싶은 장소나 조건을 알려주세요."
-                : "원하는 지역과 분위기에 맞춰 동선까지 짜드려요."
-            }}
-          </p>
+    <!-- 2. 중앙 AI 에이전트 채팅 컬럼 -->
+    <section class="cw-chat" aria-label="AI 빳대리 채팅">
+      <header class="cw-chat-head">
+        <div class="cw-chat-head-left">
+          <button
+            v-if="!historyOpen"
+            type="button"
+            class="cw-icon-btn"
+            title="대화 목록 펼치기"
+            aria-label="대화 목록 펼치기"
+            @click="historyOpen = true"
+          >
+            <PanelLeftOpen :size="17" :stroke-width="1.9" />
+          </button>
+          <span class="icon-squircle is-sm icon-circle--emerald" aria-hidden="true">
+            <Sparkles :size="17" :stroke-width="1.9" />
+          </span>
+          <div>
+            <h2>AI 빳대리 {{ route.query.plan ? "퇴근길" : "주말" }} 플래너</h2>
+            <p>
+              {{
+                route.query.plan
+                  ? "바꾸고 싶은 장소나 조건을 편하게 말씀해 주세요."
+                  : "동네, 분위기, 시간만 알려주면 오른쪽 보드에 코스를 바로 그려드려요."
+              }}
+            </p>
+          </div>
         </div>
       </header>
 
-      <!-- 독립 스크롤 영역 -->
-      <div class="thread" ref="thread">
-        <!-- 초기 웰컴 뷰 (Empty Chat View) -->
+      <div class="thread cw-thread" ref="thread">
+        <!-- 초기 웰컴 뷰 -->
         <div v-if="!messages.length && !busy" class="welcome-view">
           <div class="welcome-hero">
             <img
               class="mascot-badge is-hero"
               src="/images/bb_mascot/bb_coffee.png"
               alt="빳대리 주말 플래너 마스코트"
-              width="82"
-              height="82"
+              width="78"
+              height="78"
             />
             <h1>
               {{
@@ -407,7 +578,7 @@ function send() {
               {{
                 route.query.plan
                   ? "마음에 드는 곳은 남기고 원하는 조건만 편하게 말해보세요."
-                  : "지역, 동행, 분위기만 알려주면 동선까지 짜드려요."
+                  : "지역, 동행, 분위기만 알려주면 동선과 시간표까지 짜드려요."
               }}
             </p>
           </div>
@@ -426,7 +597,7 @@ function send() {
                 :class="'icon-circle--' + card.tone"
                 aria-hidden="true"
               >
-                <TossEmoji :symbol="card.emoji" :size="19" />
+                <TossEmoji :symbol="card.emoji" :size="18" />
               </span>
               <span class="prompt-card-text">
                 <strong>{{ card.title }}</strong>
@@ -436,20 +607,24 @@ function send() {
           </div>
         </div>
 
-        <!-- 일반 채팅 스레드 (AI 에이전트 스타일) -->
+        <!-- AI 에이전트 채팅 스레드 -->
         <template v-else>
           <div
             v-for="m in messages"
             :key="m.messageId"
-            :class="['bubble', m.role.toLowerCase(), { 'has-course': !!m.planId, 'is-agent-turn': m.role === 'ASSISTANT' }]"
+            :class="[
+              'bubble',
+              m.role.toLowerCase(),
+              { 'has-course': !!m.planId, 'is-agent-turn': m.role === 'ASSISTANT' },
+            ]"
           >
             <div v-if="m.role === 'ASSISTANT'" class="agent-turn-head">
               <img
                 :src="agentAvatarFor(m.text)"
                 alt="빳대리"
                 class="agent-turn-avatar"
-                width="30"
-                height="30"
+                width="28"
+                height="28"
               />
               <span class="agent-turn-name">빳대리</span>
               <span class="agent-turn-tag">
@@ -472,8 +647,8 @@ function send() {
                 src="/images/bb_mascot/bb_map.png"
                 alt="빳대리"
                 class="agent-turn-avatar is-thinking"
-                width="30"
-                height="30"
+                width="28"
+                height="28"
               />
               <span class="agent-turn-name">빳대리</span>
               <span class="agent-turn-tag is-live">생각하는 중…</span>
@@ -484,7 +659,7 @@ function send() {
       </div>
 
       <!-- 하단 입력창 -->
-      <div class="composer">
+      <div class="composer cw-composer">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
 
         <div v-if="messages.length && !busy" class="prompts">
@@ -529,7 +704,7 @@ function send() {
             v-model="text"
             required
             maxlength="1000"
-            placeholder="원하는 동네, 요일, 분위기를 자유롭게 입력해 보세요…"
+            placeholder="원하는 동네, 시간, 분위기를 자유롭게 입력해 보세요…"
             aria-label="플래너에게 메시지"
           />
           <button
@@ -543,5 +718,166 @@ function send() {
         </form>
       </div>
     </section>
+
+    <!-- 3. 우측 실시간 시각적 코스 보드 & 지도 패널 -->
+    <aside class="cw-visual" aria-label="실시간 코스 보드 및 지도">
+      <header class="cw-visual-head">
+        <div class="cw-view-tabs" role="tablist" aria-label="코스 보기 전환">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="rightTab === 'board'"
+            :class="{ active: rightTab === 'board' }"
+            @click="rightTab = 'board'"
+          >
+            <LayoutList :size="14" :stroke-width="2" />
+            <span>코스 보드</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="rightTab === 'map'"
+            :class="{ active: rightTab === 'map' }"
+            @click="rightTab = 'map'"
+          >
+            <MapIcon :size="14" :stroke-width="2" />
+            <span>지도 보기</span>
+          </button>
+        </div>
+
+        <div v-if="activePlan && active" class="cw-visual-actions">
+          <button
+            type="button"
+            class="cw-save-pill"
+            :class="{ saved: activePlanSaved }"
+            :disabled="savingActivePlan || activePlanSaved"
+            @click="saveActivePlanToRecords"
+          >
+            <BookmarkCheck v-if="activePlanSaved" :size="13" :stroke-width="2.2" />
+            <BookmarkPlus v-else :size="13" :stroke-width="2.2" />
+            <span>{{ activePlanSaved ? "결재 완료" : "이 안으로 결재" }}</span>
+          </button>
+          <RouterLink
+            class="cw-detail-pill"
+            :to="
+              courseLink(
+                active,
+                activePlan.planId,
+                route.query.source === 'commute' ? 'commute' : undefined,
+              )
+            "
+          >
+            <span>상세</span>
+            <ArrowRight :size="13" :stroke-width="2.1" />
+          </RouterLink>
+        </div>
+      </header>
+
+      <!-- 코스가 아직 없을 때의 시각적 프리뷰 가이드 -->
+      <div v-if="!activePlan" class="cw-visual-empty">
+        <img
+          src="/images/bb_mascot/bb_map.png"
+          alt="빳대리 동선 보드"
+          width="86"
+          height="86"
+          class="cw-empty-mascot"
+        />
+        <h3>실시간 코스 보드</h3>
+        <p>
+          왼쪽에서 원하는 동네와 분위기를 말씀하시면,<br />
+          이곳에 <strong>사진 시간표</strong>와 <strong>실제 동선 지도</strong>가 바로 그려집니다.
+        </p>
+        <div class="cw-empty-preview-steps">
+          <div class="cw-preview-step">
+            <span class="cw-preview-num">1</span>
+            <div>
+              <strong>장소별 사진 & 체류 시간표</strong>
+              <small>이동 시간과 방문 순서를 한눈에 정리</small>
+            </div>
+          </div>
+          <div class="cw-preview-step">
+            <span class="cw-preview-num">2</span>
+            <div>
+              <strong>지도 보기 원클릭 전환</strong>
+              <small>추천된 스팟 위치를 지도에서 바로 확인</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 코스가 있을 때: 탭 1 (코스 보드) -->
+      <div v-else-if="rightTab === 'board'" class="cw-board-scroll">
+        <div class="cw-board-summary">
+          <div class="cw-board-summary-top">
+            <span class="cw-board-eyebrow">빳대리 실시간 코스안</span>
+            <span class="cw-board-duration">
+              <Clock :size="12" :stroke-width="2.2" />
+              약 {{ formatDuration(activePlan.totalMinutes) }} · {{ activePlan.steps?.length || 0 }}곳
+            </span>
+          </div>
+          <h3>{{ activePlan.summary }}</h3>
+        </div>
+
+        <ol class="cw-board-timeline">
+          <li v-for="(step, idx) in activePlan.steps" :key="step.stepNo" class="cw-board-item">
+            <div v-if="idx > 0" class="cw-board-connector">
+              <span class="cw-connector-line"></span>
+              <span class="cw-connector-chip">
+                <MapPin :size="11" :stroke-width="2.1" />
+                이동 약 {{ step.travelMinutesFromPrevious }}분
+              </span>
+              <span class="cw-connector-line"></span>
+            </div>
+
+            <article class="cw-step-card">
+              <div class="cw-step-thumb-wrap">
+                <img
+                  :src="stepPhoto(step)"
+                  :alt="step.name"
+                  class="cw-step-thumb"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  @error="markImgBroken(step.placeId)"
+                />
+                <span class="cw-step-num">{{ step.stepNo }}</span>
+                <span class="cw-step-cat">
+                  {{ categoryLabelMap[step.category] || "여가 스팟" }}
+                </span>
+              </div>
+
+              <div class="cw-step-body">
+                <div class="cw-step-time">
+                  <span>{{ clock(step.arriveAt) }} – {{ clock(step.leaveAt) }}</span>
+                  <small>{{ stayMinutes(step) }}분 체류</small>
+                </div>
+                <h4>{{ step.name }}</h4>
+                <p v-if="step.recommendationReason">{{ step.recommendationReason }}</p>
+                <a
+                  class="cw-step-map-link"
+                  target="_blank"
+                  rel="noopener"
+                  :href="
+                    'https://map.kakao.com/link/to/' +
+                    encodeURIComponent(step.name) +
+                    ',' +
+                    step.latitude +
+                    ',' +
+                    step.longitude
+                  "
+                >
+                  <Navigation :size="11" :stroke-width="2.2" />
+                  <span>카카오 길찾기</span>
+                </a>
+              </div>
+            </article>
+          </li>
+        </ol>
+      </div>
+
+      <!-- 코스가 있을 때: 탭 2 (지도 보기) -->
+      <div v-else class="cw-map-pane">
+        <RouteMap :steps="activePlan.steps" />
+      </div>
+    </aside>
   </div>
 </template>

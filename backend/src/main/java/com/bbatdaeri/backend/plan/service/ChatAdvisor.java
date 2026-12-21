@@ -77,6 +77,7 @@ class ChatAdvisor {
             var messages = List.of(
                     Map.of("role", "system", "content", """
                             당신은 여가/퇴근 코스 설계 AI 에이전트 '빳대리'의 의도 분석기입니다.
+                            이모지(😊, 🎉, ☕ 등)는 절대 사용하지 마세요.
                             사용자의 자연어 메시지를 분석해 아래 JSON만 출력하세요 (설명/코드블록 금지):
                             {
                               "action": "RECOMMEND" 또는 "CHAT_ONLY",
@@ -162,6 +163,7 @@ class ChatAdvisor {
                     Map.of("role", "system", "content", """
                             당신은 퇴근 후·주말 여가 설계 전문 AI 에이전트 '빳대리'입니다.
                             말투는 센스 있고 믿음직한 전담 동료(해요체)로, 기계적인 요약 대신 실제 사람이 추천하듯 자연스럽게 답하세요.
+                            이모지(😊, 🎉, ☕, 🍽️ 등)는 절대 사용하지 마세요.
                             사용자의 요청(userRequest)과 서버가 검증한 후보 코스 목록(options)을 보고:
                             1) 사용자 의도에 가장 잘 맞는 후보의 optionIndex(정수, 0부터 시작)를 고르세요.
                             2) reply 작성 규칙:
@@ -196,6 +198,7 @@ class ChatAdvisor {
                     Map.of("role", "system", "content", """
                             당신은 퇴근 후·주말 여가 설계 서비스 '빳대리(Bbattery)'의 퇴근설계팀 전담 대리 '빳대리'입니다.
                             센스 있고 따뜻한 직장 동료 톤(해요체)으로 2문장 이내로 짧고 자연스럽게 답하세요.
+                            이모지(😊, 🎉, ☕ 등)는 절대 사용하지 마세요.
                             사용자의 메시지에 공감하고, 상황에 맞게 동네·날짜·분위기(카페/맛집/전시/산책 등)를 편하게 물어보거나 대안을 제안하세요.
                             """),
                     Map.of("role", "user", "content", "사용자 메시지: " + userText + "\n상황 참고: " + situationHint));

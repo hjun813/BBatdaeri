@@ -1,11 +1,10 @@
 <script setup>
 import { ref, computed, watch } from "vue";
-import { useApp, clock, planPath, shortStation } from "./store";
+import { useApp, shortStation } from "./store";
 import { useRoute } from "vue-router";
 import BbatteryAgentWidget from "./BbatteryAgentWidget.vue";
 import {
   ArrowLeftRight,
-  Bell,
   Home,
   Sparkles,
   CalendarDays,
@@ -19,10 +18,7 @@ import {
 
 const s = useApp(),
   route = useRoute();
-const alerts = ref([]),
-  expanded = ref(false),
-  collapsed = ref(false),
-  warning = ref("");
+const collapsed = ref(false);
 
 const isBusy = computed(() => s.routeLoading || s.activeRequests > 0);
 const isFullBleed = computed(() => route.path === "/");
@@ -58,11 +54,6 @@ watch(
 );
 
 watch(
-  () => route.fullPath,
-  () => (expanded.value = false),
-);
-
-watch(
   () => s.user?.userId,
   (userId) => {
     if (userId) s.loadCommute().catch(() => {});
@@ -76,21 +67,6 @@ const commuteBadge = computed(() => {
   if (!work || !home) return "";
   return `${shortStation(work)} → ${shortStation(home)}`;
 });
-
-async function toggleAlerts() {
-  expanded.value = !expanded.value;
-  if (!expanded.value) return;
-  warning.value = "";
-  alerts.value = [];
-  try {
-    const { items } = await s.api("/plan-requests?state=CONFIRMED&limit=5");
-    alerts.value = await Promise.all(
-      items.map(({ requestId }) => s.api(planPath(requestId))),
-    );
-  } catch (e) {
-    warning.value = e.message;
-  }
-}
 
 const nav = [
   { path: "/", label: "홈 · 탐색", mobileLabel: "탐색", icon: Home },
@@ -177,34 +153,6 @@ const nav = [
       </div>
 
       <div class="rail-bottom">
-        <div class="alerts rail-alerts" v-if="s.user">
-          <button
-            type="button"
-            class="rail-link rail-btn-full"
-            @click="toggleAlerts"
-            aria-label="일정 알림"
-            :aria-expanded="expanded"
-            :title="collapsed ? '일정 알림' : undefined"
-          >
-            <Bell :size="19" :stroke-width="1.8" class="rail-icon" />
-            <span v-if="!collapsed" class="rail-label">일정 알림</span>
-          </button>
-          <div v-if="expanded" class="popover rail-popover card">
-            <strong>일정 알림</strong>
-            <p v-if="!alerts.length">
-              {{ warning || "확정한 일정이 없어요." }}
-            </p>
-            <RouterLink
-              v-for="a in alerts"
-              :key="a.requestId"
-              :to="'/plans/' + a.requestId"
-              @click="expanded = false"
-            >
-              {{ a.confirmedPlan?.summary }} · {{ clock(a.conditions.visitAt) }} 출발
-            </RouterLink>
-          </div>
-        </div>
-
         <RouterLink
           class="rail-profile"
           :to="s.user ? '/account' : '/login'"

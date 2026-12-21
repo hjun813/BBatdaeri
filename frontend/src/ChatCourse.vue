@@ -37,7 +37,12 @@ onMounted(() =>
     plan.value = planData;
     saved.value = detail?.confirmation?.planId === props.version;
     if (planData?.steps?.length) {
-      emit("loaded", { requestId: props.id, stepCount: planData.steps.length });
+      emit("loaded", {
+        requestId: props.id,
+        stepCount: planData.steps.length,
+        plan: planData,
+        saved: saved.value,
+      });
     }
   }),
 );
