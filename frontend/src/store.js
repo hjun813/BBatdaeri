@@ -99,6 +99,11 @@ export function clock(iso, offset = 0) {
   }).format(new Date(Date.parse(iso) + offset * 60000));
 }
 export const fatigueByBattery = { 20: "HIGH", 50: "MEDIUM", 90: "LOW" };
+export function fatigueForBattery(level) {
+  if (level >= 75) return "LOW";
+  if (level >= 40) return "MEDIUM";
+  return "HIGH";
+}
 export const batteryByFatigue = { HIGH: 20, MEDIUM: 50, LOW: 90 };
 export const planPath = (requestId) => "/plan-requests/" + requestId;
 export const courseLink = (requestId, planId, source) => ({
@@ -143,7 +148,7 @@ export function resolveTrip(commute, source) {
 export function afterWorkInput(route, options, battery, transport) {
   return {
     contextType: "AFTER_WORK",
-    fatigueLevel: fatigueByBattery[battery],
+    fatigueLevel: fatigueForBattery(battery),
     ...route,
     transport,
     availableMinutes: options.availableMin,

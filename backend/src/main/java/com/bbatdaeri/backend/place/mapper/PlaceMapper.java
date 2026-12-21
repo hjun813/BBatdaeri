@@ -30,7 +30,7 @@ public interface PlaceMapper {
 
     @Select("""
             <script>
-            SELECT place_id, name, category, food_type, area_code, latitude, longitude, expected_stay_min
+            SELECT place_id, name, category, food_type, area_code, latitude, longitude, expected_stay_min, image_url
             FROM places
             WHERE is_active = TRUE
             <if test="category != null and category != ''">
@@ -40,16 +40,14 @@ public interface PlaceMapper {
               AND area_code = #{areaCode}
             </if>
             <if test="query != null and query != ''">
-              AND name LIKE CONCAT('%', #{query}, '%')
+              AND (name LIKE CONCAT('%', #{query}, '%') OR area_code LIKE CONCAT('%', #{query}, '%'))
             </if>
-            ORDER BY verified_at DESC, place_id ASC
+            ORDER BY (image_url IS NULL) ASC, (source_type = 'DEMO') ASC, verified_at DESC, place_id ASC
             LIMIT #{limit}
             </script>
             """)
-    default List<PlaceSummaryResponse> searchPlaces(@Param("category") String category,
-                                                  @Param("areaCode") String areaCode,
-                                                  @Param("query") String query,
-                                                  @Param("limit") int limit) {
-        return List.of();
-    }
+    List<PlaceSummaryResponse> searchPlaces(@Param("category") String category,
+                                            @Param("areaCode") String areaCode,
+                                            @Param("query") String query,
+                                            @Param("limit") int limit);
 }

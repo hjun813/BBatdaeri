@@ -36,10 +36,47 @@ const visibleChats = computed(() =>
 );
 
 const aiLoadingSteps = [
-  "입력해주신 동네와 분위기를 분석하고 있어요",
-  "동선 이탈이 적은 추천 장소를 찾는 중...",
-  "시간대별 최적의 주말 코스를 조합하고 있어요",
+  "요청 의도와 분위기를 분석하고 있어요",
+  "실제 영업 중인 장소와 동선을 조회하는 중…",
+  "빳대리가 최적 코스와 추천 이유를 정리하고 있어요",
 ];
+
+function agentAvatarFor(msgText) {
+  const t = msgText || "";
+  if (/카페|커피|디저트|브런치/.test(t)) return "/images/bb_mascot/bb_coffee.png";
+  if (/식당|맛집|밥|저녁|점심|갈비|국밥/.test(t)) return "/images/bb_mascot/bb_restaurant.png";
+  if (/영화|공연|전시|갤러리|아트/.test(t)) return "/images/bb_mascot/bb_movie.png";
+  if (/산책|공원|동선|쇼핑|백화점/.test(t)) return "/images/bb_mascot/bb_map.png";
+  return "/images/bb_mascot/bb_basic.png";
+}
+
+const followUpChips = computed(() => {
+  if (route.query.plan) {
+    return [
+      "두 번째 장소를 쇼핑할 곳으로 바꿔줘",
+      "한 곳만 가볍게 들르는 코스로 줄여줘",
+      "조용한 카페로 교체해줘",
+      "동선 더 짧은 곳으로 다시 찾아줘",
+    ];
+  }
+  const lastAssistant = [...messages.value]
+    .reverse()
+    .find((m) => m.role === "ASSISTANT")?.text || "";
+  if (/카페|커피/.test(lastAssistant)) {
+    return [
+      "식당도 추가해서 4시간 코스로 짜줘",
+      "쇼핑·구경할 곳도 같이 넣어줘",
+      "성수 말고 홍대·연남으로 바꿔줘",
+      "2시간 이내로 가볍게 줄여줘",
+    ];
+  }
+  return [
+    "식당도 넣어주고 한 4시간 코스로",
+    "쇼핑할 수 있는 곳도 추가해줘",
+    "조용한 감성 카페도 넣어줘",
+    "좀 더 한적한 동네로 바꿔볼까?",
+  ];
+});
 
 const welcomeCards = computed(() =>
   route.query.plan
@@ -229,16 +266,25 @@ function sendPrompt(promptText) {
 }
 
 function send() {
-  if (!text.value.trim()) return;
+  const trimmed = text.value.trim();
+  if (!trimmed) return;
   run(async () => {
     const mode = requestId ? "AFTER_WORK" : "WEEKEND";
+    // Optimistically show user message immediately for snappy agent UX
+    messages.value = [
+      ...messages.value,
+      { messageId: "optimistic-" + Date.now(), role: "USER", text: trimmed },
+    ];
+    text.value = "";
+    await scroll();
+
     if (!active.value) {
       const created = await s.api("/plan-requests", "POST", {
         contextType: mode,
       });
       active.value = created.requestId;
     }
-    const body = { text: text.value.trim() };
+    const body = { text: trimmed };
     if (mode === "AFTER_WORK") {
       if (!basePlanId) throw Error("수정할 코스 버전을 먼저 선택해 주세요.");
       Object.assign(
@@ -258,7 +304,6 @@ function send() {
         stepCount: data.plan.steps.length,
       });
     }
-    text.value = "";
     messages.value = await s.listAll(planPath(active.value) + "/messages");
     await scroll();
     chats.value = await s.api("/chats");
@@ -391,13 +436,26 @@ function send() {
           </div>
         </div>
 
-        <!-- 일반 채팅 스레드 -->
+        <!-- 일반 채팅 스레드 (AI 에이전트 스타일) -->
         <template v-else>
           <div
             v-for="m in messages"
             :key="m.messageId"
-            :class="['bubble', m.role.toLowerCase(), { 'has-course': !!m.planId }]"
+            :class="['bubble', m.role.toLowerCase(), { 'has-course': !!m.planId, 'is-agent-turn': m.role === 'ASSISTANT' }]"
           >
+            <div v-if="m.role === 'ASSISTANT'" class="agent-turn-head">
+              <img
+                :src="agentAvatarFor(m.text)"
+                alt="빳대리"
+                class="agent-turn-avatar"
+                width="30"
+                height="30"
+              />
+              <span class="agent-turn-name">빳대리</span>
+              <span class="agent-turn-tag">
+                {{ m.planId ? "코스안 제안" : "퇴근설계팀" }}
+              </span>
+            </div>
             <p v-if="m.text" class="bubble-text">{{ m.text }}</p>
             <ChatCourse
               v-if="m.planId"
@@ -409,6 +467,17 @@ function send() {
             />
           </div>
           <div v-if="busy" class="chat-loading-wrap">
+            <div class="agent-turn-head">
+              <img
+                src="/images/bb_mascot/bb_map.png"
+                alt="빳대리"
+                class="agent-turn-avatar is-thinking"
+                width="30"
+                height="30"
+              />
+              <span class="agent-turn-name">빳대리</span>
+              <span class="agent-turn-tag is-live">생각하는 중…</span>
+            </div>
             <ChargingLoader :steps="aiLoadingSteps" :cards="1" compact />
           </div>
         </template>
@@ -418,20 +487,10 @@ function send() {
       <div class="composer">
         <p v-if="error" class="error" role="alert">{{ error }}</p>
 
-        <div v-if="messages.length" class="prompts">
+        <div v-if="messages.length && !busy" class="prompts">
           <button
             type="button"
-            v-for="q in route.query.plan
-              ? [
-                  '두 번째 장소를 바꿔줘',
-                  '한 곳만 들르고 싶어',
-                  '첫 번째만 식당으로 바꿔줘',
-                ]
-              : [
-                  '감성 카페도 추가해줘',
-                  '다른 식당으로 교체해줘',
-                  '2시간 이내로 맞춰줘',
-                ]"
+            v-for="q in followUpChips"
             :key="q"
             @click="sendPrompt(q)"
           >

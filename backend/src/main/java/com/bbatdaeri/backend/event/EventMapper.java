@@ -9,7 +9,7 @@ import java.util.List;
 @Mapper
 public interface EventMapper {
     String COLUMNS = """
-            SELECT s.session_id, e.kind, e.title, p.place_id, p.name AS venue_name, p.area_code,
+            SELECT s.session_id, e.kind, e.title, e.poster_url, p.place_id, p.name AS venue_name, p.area_code,
                    p.latitude, p.longitude, s.starts_at, s.ends_at, s.booking_url,
                    CASE WHEN s.status = 'CANCELED' THEN 'CANCELED'
                         WHEN s.status = 'STALE' OR NOT p.is_active THEN 'STALE'
@@ -31,12 +31,13 @@ public interface EventMapper {
     void upsertVenue(@Param("id") String placeId, @Param("source") String source, @Param("venue") Venue venue);
 
     @Insert("""
-            INSERT INTO events (event_id, source_type, external_id, kind, title)
-            VALUES (#{id}, #{source}, #{externalId}, #{kind}, #{title}) AS incoming
-            ON DUPLICATE KEY UPDATE title = incoming.title
+            INSERT INTO events (event_id, source_type, external_id, kind, title, poster_url)
+            VALUES (#{id}, #{source}, #{externalId}, #{kind}, #{title}, #{posterUrl}) AS incoming
+            ON DUPLICATE KEY UPDATE title = incoming.title,
+                                    poster_url = COALESCE(incoming.poster_url, events.poster_url)
             """)
     void upsertEvent(@Param("id") String eventId, @Param("source") Source source, @Param("externalId") String externalId,
-                     @Param("kind") Kind kind, @Param("title") String title);
+                     @Param("kind") Kind kind, @Param("title") String title, @Param("posterUrl") String posterUrl);
 
     @Insert("""
             INSERT INTO event_sessions (session_id, event_id, venue_id, starts_at, ends_at, fresh_until, status, booking_url)

@@ -13,7 +13,7 @@ public final class PlanRows {
                           Integer returnTravelMinutes, LocalDateTime estimatedHomeAt, Integer estimatedCostKrw) {}
     public record StepRow(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                           LocalDateTime arriveAt, LocalDateTime leaveAt, int travelMinutesFromPrevious,
-                          String recommendationReason, String eventSessionId) {}
+                          String recommendationReason, String eventSessionId, String imageUrl) {}
     public record ConfirmationRow(String planId, LocalDateTime confirmedAt, LocalDateTime completedAt) {}
     public record FeedbackRow(int satisfaction, String comment, LocalDateTime submittedAt) {}
     public record Candidate(String placeId, String name, String category, double latitude, double longitude, int stayMinutes, String sourceType, String foodType) {}

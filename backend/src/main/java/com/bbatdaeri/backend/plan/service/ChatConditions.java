@@ -23,7 +23,7 @@ class ChatConditions {
     private static final Pattern AREA_CODE = Pattern.compile("(?i)\\b[A-Z]{2,12}_[A-Z0-9_]{2,19}\\b");
     private static final Pattern TIME = Pattern.compile("(오전|오후)?\\s*(\\d{1,2}):([0-5]\\d)|"
             + "(오전|오후)\\s*(\\d{1,2})\\s*시(?:\\s*([0-5]?\\d)\\s*분)?|(?<![\\d간])(\\d{1,2})\\s*시(?!간)");
-    private static final Pattern WINDOW = Pattern.compile("(\\d{1,3})\\s*(시간|분)\\s*(?:이내|만|정도|안에)");
+    private static final Pattern WINDOW = Pattern.compile("(\\d{1,3})\\s*(시간|분)(?:\\s*(?:이내|만|정도|안에|코스|짜리|동안|일정))?");
     private static final Pattern BUDGET = Pattern.compile("(\\d{1,8})\\s*(만)?\\s*원");
     private final TourRegionResolver regions;
 
@@ -35,13 +35,16 @@ class ChatConditions {
         String text = input.text().strip();
         String lower = text.toLowerCase(Locale.ROOT);
         List<String> categories = new ArrayList<>();
-        if (mentions(lower, "카페", "식당", "음식점", "식사", "맛집", "디저트", "cafe", "food")) {
+        if (mentions(lower, "카페", "커피", "식당", "음식점", "식사", "맛집", "디저트", "혼밥", "국밥", "브런치", "저녁", "점심", "미식", "cafe", "food")) {
             categories.add("FOOD");
         }
-        if (mentions(lower, "전시", "문화", "서점", "책방", "박물관", "미술관", "culture", "gallery")) {
+        if (mentions(lower, "쇼핑", "백화점", "아울렛", "편집샵", "소품", "면세점", "몰링", "쇼핑몰", "시장", "shopping", "mall")) {
+            categories.add("SHOPPING");
+        }
+        if (mentions(lower, "전시", "문화", "서점", "책방", "박물관", "미술관", "실내", "데이트", "culture", "gallery")) {
             categories.add("CULTURE");
         }
-        if (mentions(lower, "산책", "공원", "야외", "outdoor", "park")) {
+        if (mentions(lower, "산책", "공원", "야외", "바람", "야경", "outdoor", "park")) {
             categories.add("OUTDOOR");
         }
         if (mentions(lower, "영화", "상영", "movie")) {
@@ -53,23 +56,44 @@ class ChatConditions {
         if (mentions(lower, "관광지", "명소", "문화재", "국가유산")) {
             categories.add("ATTRACTION");
         }
+        boolean additive = mentions(lower, "도 ", "도넣", "추가", "같이", "넣어", "포함", "더해", "함께");
         if (mentions(lower, "상관없", "아무거나")) {
             categories.clear();
         } else if (categories.isEmpty() && old.categories() != null) {
             categories.addAll(old.categories());
+        } else if (additive && old.categories() != null && !old.categories().isEmpty()) {
+            var merged = new java.util.LinkedHashSet<String>(old.categories());
+            merged.addAll(categories);
+            categories = new ArrayList<>(merged);
+        }
+
+        Fatigue fatigue = old.fatigueLevel();
+        if (context == Context.AFTER_WORK) {
+            if (mentions(lower, "다리 아파", "야근", "방전", "피곤", "힘들", "지쳐", "이동 최소", "5분 컷")) {
+                fatigue = Fatigue.HIGH;
+            } else if (mentions(lower, "가뿐", "체력 좋", "여유")) {
+                fatigue = Fatigue.LOW;
+            }
         }
 
         Integer position = context == Context.AFTER_WORK ? targetStep(lower) : null;
         Integer stops = old.maxStops();
-        if (mentions(lower, "한 곳", "한곳", "한 군데", "1곳", "1개 장소")) {
+        if (mentions(lower, "한 곳", "한곳", "한 군데", "1곳", "1개 장소", "하나만", "카페 하나")) {
             stops = 1;
         } else if (mentions(lower, "두 곳", "두곳", "2곳", "2개 장소")) {
             stops = 2;
+        } else if (mentions(lower, "세 곳", "세곳", "3곳", "3개 장소")) {
+            stops = 3;
+        } else if (mentions(lower, "네 곳", "네곳", "4곳", "4개 장소")) {
+            stops = 4;
         }
         Integer window = old.availableMinutes();
         var duration = WINDOW.matcher(lower);
         if (duration.find()) {
             window = Integer.parseInt(duration.group(1)) * ("시간".equals(duration.group(2)) ? 60 : 1);
+            if (context == Context.WEEKEND && window >= 210 && (stops == null || stops < 3)) {
+                stops = Math.min(4, Math.max(3, window / 60));
+            }
         }
         Integer budget = old.budgetLimitKrw();
         var cost = BUDGET.matcher(lower);
@@ -91,7 +115,7 @@ class ChatConditions {
         if (window != null && (window < 1 || window > 1440)) {
             throw ApiException.invalid("가용 시간은 1~1440분이어야 합니다.");
         }
-        return new Conditions(old.fatigueLevel(), area(lower, old.areaCode()), visitTime(lower, old.visitAt()),
+        return new Conditions(fatigue, area(lower, old.areaCode()), visitTime(lower, old.visitAt()),
                 transport, window, budget, List.copyOf(categories), position, stops, old.avoidCategory());
     }
 
@@ -110,7 +134,38 @@ class ChatConditions {
     }
 
     boolean describesChange(String text) {
-        return mentions(text, "바꿔", "다른", "대신", "변경", "교체", "replace", "change");
+        return mentions(text, "바꿔", "다른", "대신", "변경", "교체", "보다", "말고", "빼고", "제외", "싫어", "추천해", "replace", "change");
+    }
+
+    Integer mentionedStep(String text, Plan base) {
+        if (text == null || base == null || base.steps() == null || base.steps().isEmpty()) {
+            return null;
+        }
+        String compact = text.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        for (Step step : base.steps()) {
+            if (step.name() == null || step.name().isBlank()) continue;
+            String stepCompact = step.name().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+            if (compact.contains(stepCompact)) {
+                return step.stepNo();
+            }
+            // Match meaningful tokens of the place name (e.g. "성당", "대게마을", "역삼동")
+            for (String token : step.name().split("\\s+")) {
+                String t = token.toLowerCase(Locale.ROOT);
+                if (t.length() >= 2 && compact.contains(t)) {
+                    return step.stepNo();
+                }
+            }
+            // Also check trailing 2+ char suffix (e.g. "역삼동성당" -> "성당")
+            if (stepCompact.length() >= 4 && compact.contains(stepCompact.substring(stepCompact.length() - 2))) {
+                return step.stepNo();
+            }
+        }
+        return null;
+    }
+
+    String resolveAreaOrDefault(String text, String fallback) {
+        String found = text == null ? null : regions.resolve(text, null);
+        return found != null ? found : fallback;
     }
 
     private String area(String text, String previous) {
@@ -129,20 +184,24 @@ class ChatConditions {
         try {
             if (explicitDate.find()) {
                 date = LocalDate.parse(explicitDate.group(1));
-            } else if (mentions(text, "토요일", "saturday")) {
+            } else if (mentions(text, "토요일", "토욜", "주말", "이번주", "이번 주", "saturday", "weekend")) {
                 date = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
-            } else if (mentions(text, "일요일", "sunday")) {
+            } else if (mentions(text, "일요일", "일욜", "sunday")) {
                 date = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
             } else if (mentions(text, "내일", "tomorrow")) {
                 date = today.plusDays(1);
-            } else if (mentions(text, "오늘", "today")) {
+            } else if (mentions(text, "오늘", "퇴근", "야근", "저녁", "지금", "today")) {
                 date = today;
             }
             if (date == null) {
                 return null;
             }
-            int hour = localPrevious == null ? 14 : localPrevious.getHour();
-            int minute = localPrevious == null ? 0 : localPrevious.getMinute();
+            int defaultHour = mentions(text, "퇴근", "야근", "저녁") ? 18
+                    : mentions(text, "브런치", "아침", "오전") ? 11
+                    : mentions(text, "점심") ? 12 : 14;
+            int defaultMinute = mentions(text, "퇴근", "야근", "저녁", "점심") ? 30 : 0;
+            int hour = localPrevious == null ? defaultHour : localPrevious.getHour();
+            int minute = localPrevious == null ? defaultMinute : localPrevious.getMinute();
             var clock = TIME.matcher(text);
             if (clock.find()) {
                 String meridiem = clock.group(1) == null ? clock.group(4) : clock.group(1);

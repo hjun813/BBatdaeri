@@ -10,6 +10,7 @@ public record PlaceSummaryResponse(
         String areaCode,
         BigDecimal latitude,
         BigDecimal longitude,
-        int expectedStayMin
+        int expectedStayMin,
+        String imageUrl
 ) {
 }

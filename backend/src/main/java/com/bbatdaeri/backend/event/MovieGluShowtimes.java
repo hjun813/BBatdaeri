@@ -106,10 +106,12 @@ class MovieGluShowtimes {
             String id = film.path("film_id").asText();
             String koreanTitle = film.path("other_titles").path("KO").asText("").strip();
             String title = koreanTitle.isEmpty() ? film.path("film_name").asText("").strip() : koreanTitle;
+            String posterUrl = EventImport.safeUrl(
+                    film.path("images").path("poster").path("1").path("medium").path("film_image").asText(""));
             if (!id.matches("[0-9]+") || title.isBlank()) continue;
             for (JsonNode format : film.path("showings")) {
                 for (JsonNode time : format.path("times")) {
-                    addShowing(results, scheduleDate, requestedDate, cinema, details, now, id, title, time);
+                    addShowing(results, scheduleDate, requestedDate, cinema, details, now, id, title, posterUrl, time);
                 }
             }
         }
@@ -117,7 +119,7 @@ class MovieGluShowtimes {
 
     private void addShowing(Map<String, SessionView> results, LocalDate scheduleDate, LocalDate requestedDate,
                             Cinema cinema, JsonNode details, OffsetDateTime now, String filmId,
-                            String title, JsonNode time) {
+                            String title, String posterUrl, JsonNode time) {
         try {
             LocalTime startTime = LocalTime.parse(time.path("start_time").asText());
             LocalDate day = startTime.isBefore(SCHEDULE_BOUNDARY) ? scheduleDate.plusDays(1) : scheduleDate;
@@ -130,7 +132,7 @@ class MovieGluShowtimes {
             if (length.isZero() || length.compareTo(Duration.ofHours(12)) > 0) return;
             String venueId = "movieglu-" + cinema.id();
             String sessionId = venueId + "-" + filmId + "-" + start.toEpochSecond();
-            results.putIfAbsent(sessionId, new SessionView(title, venueId, details.path("cinema_name").asText(),
+            results.putIfAbsent(sessionId, new SessionView(title, posterUrl, venueId, details.path("cinema_name").asText(),
                     cinema.areaCode(), details.path("lat").asDouble(), details.path("lng").asDouble(),
                     new SessionInfo(sessionId, Kind.MOVIE, start, end, null, Status.ACTIVE)));
         } catch (DateTimeParseException ignored) {

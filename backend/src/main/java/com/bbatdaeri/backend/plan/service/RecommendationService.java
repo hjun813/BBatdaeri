@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,8 +66,23 @@ public class RecommendationService {
         boolean hasFixedShow = conditions.categories() != null
                 && (conditions.categories().contains(Category.MOVIE.name())
                     || conditions.categories().contains(Category.PERFORMANCE.name()));
-        List<Candidate> candidates = plans.candidates(conditions.areaCode(),
-                origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(), conditions.categories(), conditions.avoidCategory());
+        List<Candidate> candidates;
+        if (conditions.categories() != null && conditions.categories().size() >= 2) {
+            // Balance candidates per requested category so one large category (e.g. FOOD) does not crowd out others.
+            Map<String, Candidate> balanced = new LinkedHashMap<>();
+            for (String cat : conditions.categories()) {
+                for (Candidate c : plans.candidates(conditions.areaCode(),
+                        origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
+                        List.of(cat), conditions.avoidCategory())) {
+                    balanced.putIfAbsent(c.placeId(), c);
+                }
+            }
+            candidates = new ArrayList<>(balanced.values());
+        } else {
+            candidates = plans.candidates(conditions.areaCode(),
+                    origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
+                    conditions.categories(), conditions.avoidCategory());
+        }
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
         List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
         if (afterWork && stops == 2 && (conditions.categories() == null || conditions.categories().isEmpty())) {
@@ -101,7 +117,7 @@ public class RecommendationService {
         } else {
             for (Visit first : nearby) {
                 add(options, List.of(first), conditions, origin, returnTo, base, hours);
-                if (stops == 2) {
+                if (stops >= 2) {
                     for (Visit second : nearby) {
                         if (!first.key().equals(second.key())
                                 && (!afterWork || hasFixedShow || isDinnerThenSight(first, second))) {
@@ -109,6 +125,9 @@ public class RecommendationService {
                         }
                     }
                 }
+            }
+            if (stops >= 3 && !afterWork) {
+                buildMultiStopRoutes(options, nearby, stops, conditions, base, hours);
             }
         }
         Comparator<Plan> byTravel = Comparator.comparingInt(this::travelBurden);
@@ -126,13 +145,52 @@ public class RecommendationService {
         return options.stream().sorted(byDemoCount.thenComparing(rank)).limit(limit).toList();
     }
 
+    private void buildMultiStopRoutes(List<Plan> options, List<Visit> nearby, int targetStops,
+                                      Conditions conditions, Plan base, Map<String, List<PlaceHours>> hours) {
+        List<String> wanted = conditions.categories() == null ? List.of() : conditions.categories();
+        int maxSeeds = Math.min(nearby.size(), 18);
+        for (int i = 0; i < maxSeeds; i++) {
+            List<Visit> route = new ArrayList<>();
+            Set<String> used = new HashSet<>();
+            Visit current = nearby.get(i);
+            route.add(current);
+            used.add(current.key());
+
+            while (route.size() < targetStops) {
+                Visit prev = current;
+                Set<String> covered = new HashSet<>();
+                for (String w : wanted) {
+                    if (route.stream().anyMatch(v -> matches(v, w))) {
+                        covered.add(w);
+                    }
+                }
+                List<String> missingCats = wanted.stream().filter(w -> !covered.contains(w)).toList();
+                // Prefer a missing requested category first, otherwise alternate category from previous stop
+                Visit next = nearby.stream()
+                        .filter(v -> !used.contains(v.key()))
+                        .min(Comparator
+                                .comparingInt((Visit v) -> !missingCats.isEmpty() && missingCats.stream().anyMatch(mc -> matches(v, mc)) ? 0 : 1)
+                                .thenComparingInt(v -> v.place().category().equals(prev.place().category()) ? 1 : 0)
+                                .thenComparingDouble(v -> distance(coordinate(prev.place()), coordinate(v.place()))))
+                        .orElse(null);
+                if (next == null) break;
+                route.add(next);
+                used.add(next.key());
+                current = next;
+                if (route.size() >= 3) {
+                    add(options, List.copyOf(route), conditions, null, null, base, hours);
+                }
+            }
+        }
+    }
+
     private boolean isDinnerThenSight(Visit first, Visit second) {
         Candidate meal = first.place();
         if (!Category.FOOD.name().equals(meal.category()) || Category.CAFE.name().equals(meal.foodType())) {
             return false;
         }
         return second.session() != null || switch (second.place().category()) {
-            case "CULTURE", "ATTRACTION", "OUTDOOR" -> true;
+            case "CULTURE", "ATTRACTION", "OUTDOOR", "SHOPPING" -> true;
             default -> false;
         };
     }
@@ -305,10 +363,7 @@ public class RecommendationService {
                 if (availability == Availability.CLOSED) {
                     return;
                 }
-                reason = steps.isEmpty() ? "이동 부담과 체류시간을 반영한 추천입니다." : "앞 장소에서 이어서 방문할 수 있습니다.";
-                if (availability == Availability.UNKNOWN) {
-                    reason += " 방문 전 운영시간 확인이 필요합니다.";
-                }
+                reason = buildRecommendationReason(place, travel, steps.isEmpty(), conditions.fatigueLevel());
             } else {
                 var startsAt = EventData.local(session.startsAt());
                 if (clock.isAfter(startsAt)) {
@@ -316,7 +371,9 @@ public class RecommendationService {
                 }
                 clock = startsAt;
                 leaving = EventData.local(session.endsAt());
-                reason = "회차 시작과 종료 시각을 반영했습니다. 입장 안내는 공식 시간표를 확인해 주세요.";
+                reason = session.kind().name().equals("MOVIE")
+                        ? "퇴근 후 바로 입장 가능한 상영 회차에 맞춰 골랐어요. 팝콘과 함께 머리를 비워보세요."
+                        : "퇴근 시간에 딱 맞는 공연 회차예요. 이동 부담 없이 문화생활로 하루를 마무리해 보세요.";
             }
             steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), place.category(), place.latitude(),
                     place.longitude(), clock, leaving, travel, reason, session == null ? null : session.info()));
@@ -338,6 +395,46 @@ public class RecommendationService {
         }
         options.add(new Plan(UUID.randomUUID().toString(), base == null ? null : base.planId(), summary,
                 total, extra, homeTravel, homeAt, null, List.copyOf(steps)));
+    }
+
+    private String buildRecommendationReason(Candidate place, int travelMin, boolean firstStop, Fatigue fatigue) {
+        String cat = place.foodType() != null && !place.foodType().isBlank()
+                ? place.foodType()
+                : (place.category() == null ? "CULTURE" : place.category());
+        int stay = Math.max(30, place.stayMinutes());
+        String moveHint;
+        if (firstStop) {
+            if (travelMin <= 5) {
+                moveHint = "출발지에서 약 " + Math.max(1, travelMin) + "분 컷! ";
+            } else if (travelMin <= 15) {
+                moveHint = "동선에서 크게 벗어나지 않고 약 " + travelMin + "분이면 도착해요. ";
+            } else {
+                moveHint = "퇴근 동선에 맞춰 약 " + travelMin + "분 이동으로 닿는 곳이에요. ";
+            }
+        } else {
+            moveHint = "앞 장소에서 약 " + Math.max(1, travelMin) + "분만 이동하면 바로 이어서 들를 수 있어요. ";
+        }
+
+        String vibe = switch (cat) {
+            case "CAFE" -> stay + "분쯤 따뜻한 음료 한 잔하며 조용히 배터리를 채우기 좋은 카페예요.";
+            case "RESTAURANT", "FOOD" -> fatigue == Fatigue.HIGH
+                    ? "지친 하루 끝에 든든한 한 끼로 빠르게 에너지를 회복하기 딱 좋은 식사 스팟이에요."
+                    : "퇴근 후 기분 좋게 저녁 한 끼 즐기며 여유를 챙기기 좋은 맛집이에요.";
+            case "OUTDOOR" -> "선선한 바람 쐬며 약 " + stay + "분 가볍게 걷기 좋아 머리가 맑아지는 산책 스팟이에요.";
+            case "SHOPPING" -> "퇴근 후 약 " + stay + "분 동안 트렌디한 매장과 공간을 구경하며 쇼핑·몰링으로 기분 전환하기 딱 좋은 곳이에요.";
+            case "ATTRACTION" -> "일상에서 잠시 벗어나 새로운 풍경으로 리프레시하기 좋은 도심 명소예요.";
+            default -> {
+                String n = place.name() == null ? "" : place.name();
+                if (n.contains("도서관") || n.contains("서점") || n.contains("책")) {
+                    yield "복잡한 소음을 피해 약 " + stay + "분 동안 차분히 책과 공간에 몰입하기 좋은 힐링 스팟이에요.";
+                }
+                if (n.contains("갤러리") || n.contains("미술관") || n.contains("전시") || n.contains("아트")) {
+                    yield "퇴근 후 약 " + stay + "분, 감각적인 전시와 공간으로 기분 전환하기 좋은 문화 스팟이에요.";
+                }
+                yield "약 " + stay + "분 정도 부담 없이 둘러보며 일상의 리듬을 바꾸기 좋은 여가 스팟이에요.";
+            }
+        };
+        return moveHint + vibe;
     }
 
     private boolean matches(Visit visit, String category) {

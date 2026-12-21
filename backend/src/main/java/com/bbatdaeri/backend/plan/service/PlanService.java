@@ -1,35 +1,69 @@
 package com.bbatdaeri.backend.plan.service;
 
-import com.bbatdaeri.backend.auth.mapper.AuthMapper;
-import com.bbatdaeri.backend.auth.service.JwtService;
-import com.bbatdaeri.backend.error.ApiException;
-import com.bbatdaeri.backend.event.EventData.SessionInfo;
-import com.bbatdaeri.backend.event.EventData.Status;
-import com.bbatdaeri.backend.event.EventMapper;
-import com.bbatdaeri.backend.commute.CommuteDtos.Station;
-import com.bbatdaeri.backend.commute.CommuteService;
-import com.bbatdaeri.backend.plan.dto.PlanDtos.*;
-import com.bbatdaeri.backend.plan.dto.HistoryDtos.SwapInput;
-import com.bbatdaeri.backend.plan.mapper.PlanHistoryMapper;
-import com.bbatdaeri.backend.plan.mapper.PlanMapper;
-import com.bbatdaeri.backend.plan.model.PlanRows.*;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.bbatdaeri.backend.auth.mapper.AuthMapper;
+import com.bbatdaeri.backend.auth.service.JwtService;
+import com.bbatdaeri.backend.commute.CommuteDtos.Station;
+import com.bbatdaeri.backend.commute.CommuteService;
+import com.bbatdaeri.backend.error.ApiException;
+import com.bbatdaeri.backend.event.EventData.SessionInfo;
+import com.bbatdaeri.backend.event.EventData.Status;
+import com.bbatdaeri.backend.event.EventMapper;
+import com.bbatdaeri.backend.plan.dto.HistoryDtos.SwapInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Category;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.CompleteInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Conditions;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.ConfirmInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Confirmation;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Context;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Coordinate;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Fatigue;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Feedback;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.FeedbackInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.MessageInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.MessageResult;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Outcome;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Plan;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestDetail;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestInput;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestItem;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestPage;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.RequestResult;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.State;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.StateResult;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Step;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.Transport;
+import com.bbatdaeri.backend.plan.dto.PlanDtos.WalkingPreview;
+import com.bbatdaeri.backend.plan.mapper.PlanHistoryMapper;
+import com.bbatdaeri.backend.plan.mapper.PlanMapper;
+import com.bbatdaeri.backend.plan.model.PlanRows.Candidate;
+import com.bbatdaeri.backend.plan.model.PlanRows.ConfirmationRow;
+import com.bbatdaeri.backend.plan.model.PlanRows.FeedbackRow;
+import com.bbatdaeri.backend.plan.model.PlanRows.IdempotencyRow;
+import com.bbatdaeri.backend.plan.model.PlanRows.PlanRow;
+import com.bbatdaeri.backend.plan.model.PlanRows.RequestRow;
+import com.bbatdaeri.backend.plan.model.PlanRows.StepRow;
 import static com.bbatdaeri.backend.plan.service.RecommendationService.LOCAL_ZONE;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class PlanService {
@@ -46,8 +80,8 @@ public class PlanService {
     private final EventMapper events;
 
     public PlanService(PlanMapper mapper, AuthMapper accounts, RecommendationService recommendations,
-                       ChatConditions chat, ChatAdvisor advisor, JwtService jwt, ObjectMapper json,
-                       CommuteService commutes, PlanHistoryMapper history, EventMapper events) {
+    ChatConditions chat, ChatAdvisor advisor, JwtService jwt, ObjectMapper json,
+    CommuteService commutes, PlanHistoryMapper history, EventMapper events) {
         this.mapper = mapper;
         this.accounts = accounts;
         this.recommendations = recommendations;
@@ -235,6 +269,53 @@ public class PlanService {
         }
 
         Conditions next = chat.apply(previous, input, row.contextType());
+        ChatAdvisor.AgentIntent intent = advisor.understandIntent(input.text(), previous, base, row.contextType());
+        if (intent != null && intent.chatOnly() && intent.directReply() != null) {
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT, intent.directReply(), List.of(), null);
+        }
+        if (intent != null) {
+            String mergedArea = next.areaCode();
+            if (intent.areaHint() != null) {
+                String fromHint = chat.resolveAreaOrDefault(intent.areaHint(), null);
+                if (fromHint != null) mergedArea = fromHint;
+            }
+            List<String> mergedCats = next.categories();
+            if (!intent.categories().isEmpty()) {
+                if (intent.additiveCategories() && previous.categories() != null && !previous.categories().isEmpty()) {
+                    var set = new java.util.LinkedHashSet<String>(previous.categories());
+                    set.addAll(intent.categories());
+                    mergedCats = List.copyOf(set);
+                } else {
+                    mergedCats = intent.categories();
+                }
+            }
+            Integer mergedReplace = next.replaceStep() != null ? next.replaceStep()
+                    : (row.contextType() == Context.AFTER_WORK ? intent.replaceStep() : null);
+            Integer mergedWindow = intent.availableMinutes() != null ? intent.availableMinutes() : next.availableMinutes();
+            Integer mergedStops = intent.maxStops() != null ? intent.maxStops() : next.maxStops();
+            if (row.contextType() == Context.WEEKEND && mergedWindow != null && mergedWindow >= 210
+                    && (mergedStops == null || mergedStops < 3)) {
+                mergedStops = Math.min(4, Math.max(3, mergedWindow / 60));
+            }
+            OffsetDateTime mergedVisit = next.visitAt();
+            if (mergedVisit == null && intent.dateHint() != null) {
+                LocalDate today = LocalDate.now(LOCAL_ZONE);
+                mergedVisit = switch (intent.dateHint()) {
+                    case "TODAY_EVENING" -> today.atTime(18, 30).atZone(LOCAL_ZONE).toOffsetDateTime();
+                    case "TOMORROW" -> today.plusDays(1).atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
+                    case "SUNDAY" -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
+                    default -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)).atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
+                };
+            }
+            next = new Conditions(next.fatigueLevel(), mergedArea, mergedVisit, next.transport(),
+                    mergedWindow, next.budgetLimitKrw(), mergedCats, mergedReplace, mergedStops, next.avoidCategory());
+        }
+        if (base != null && next.replaceStep() == null && chat.describesChange(input.text())) {
+            Integer byName = chat.mentionedStep(input.text(), base);
+            if (byName != null) {
+                next = replacement(next, next.categories(), byName, base.steps().size());
+            }
+        }
         Category namedTarget = base != null && row.contextType() == Context.AFTER_WORK
                 ? chat.namedReplacement(input.text()) : null;
         if (namedTarget != null) {
@@ -252,6 +333,31 @@ public class PlanService {
             }
             next = replacement(next, List.of(namedTarget.name()), steps.getFirst(), base.steps().size());
         }
+        if (row.contextType() == Context.WEEKEND) {
+            boolean hasIntent = (next.categories() != null && !next.categories().isEmpty())
+                    || next.areaCode() != null
+                    || next.visitAt() != null
+                    || next.maxStops() != null
+                    || next.availableMinutes() != null;
+            if (hasIntent) {
+                String resolvedArea = next.areaCode();
+                if (resolvedArea == null) {
+                    var commuteRow = commutes.find(userId);
+                    if (commuteRow != null && commuteRow.workStation() != null) {
+                        resolvedArea = chat.resolveAreaOrDefault(commuteRow.workStation().name(), "SEOUL_SEONGDONG");
+                    } else {
+                        resolvedArea = "SEOUL_SEONGDONG";
+                    }
+                }
+                OffsetDateTime resolvedVisit = next.visitAt() != null
+                        ? next.visitAt()
+                        : LocalDate.now(LOCAL_ZONE).with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+                                .atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
+                next = new Conditions(next.fatigueLevel(), resolvedArea, resolvedVisit,
+                        next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
+                        next.categories(), next.replaceStep(), next.maxStops(), next.avoidCategory());
+            }
+        }
         List<String> missing = new ArrayList<>();
         if (row.contextType() == Context.WEEKEND && next.areaCode() == null) {
             missing.add("area");
@@ -261,8 +367,13 @@ public class PlanService {
         }
         if (!missing.isEmpty()) {
             updateRequest(requestId, next, Outcome.NEEDS_INPUT);
-            return new MessageResult(requestId, Outcome.NEEDS_INPUT,
-                    "방문할 시·군·구와 날짜를 알려 주세요. 예를 들어 토요일 오후 2시 부산 해운대구라고 입력할 수 있어요.", missing, null);
+            String fallbackPrompt = missing.size() == 2
+                    ? "어느 동네에서 어떤 분위기(카페, 전시, 산책, 맛집)로 쉬고 싶으신가요? 예: '토요일 성수 전시·카페'처럼 편하게 말씀해 주세요!"
+                    : missing.contains("area")
+                        ? "어느 동네로 모실까요? (예: 성수, 강남, 홍대, 연남, 잠실)"
+                        : "언제 방문하실 예정인가요? (예: 오늘 퇴근 후, 토요일 오후 2시)";
+            String prompt = advisor.conversationalReply(input.text(), "부족한 조건: " + String.join(", ", missing), fallbackPrompt);
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT, prompt, missing, null);
         }
         if (next.replaceStep() != null && base != null && next.replaceStep() > base.steps().size()) {
             return new MessageResult(requestId, Outcome.NEEDS_INPUT, "현재 코스에 있는 장소 순서를 알려 주세요.",
@@ -277,26 +388,52 @@ public class PlanService {
         Plan basePlan = base;
         List<Plan> options = recommendations.recommend(next, weekend ? null : route.origin(),
                 weekend ? null : route.returnTo(), base);
-        if (basePlan != null && chat.describesChange(input.text()) && next.replaceStep() == null) {
+        if (options.isEmpty() && next.categories() != null && !next.categories().isEmpty()) {
+            Conditions relaxed = new Conditions(next.fatigueLevel(), next.areaCode(), next.visitAt(),
+                    next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
+                    List.of(), next.replaceStep(), next.maxStops(), next.avoidCategory());
+            options = recommendations.recommend(relaxed, weekend ? null : route.origin(),
+                    weekend ? null : route.returnTo(), base);
+            if (!options.isEmpty()) {
+                next = relaxed;
+            }
+        }
+        if (basePlan != null) {
             var previousStops = basePlan.steps().stream().map(this::visitId).toList();
-            options = options.stream().filter(option -> !option.steps().stream().map(this::visitId).toList()
-                    .equals(previousStops)).toList();
+            List<Plan> changed = options.stream()
+                    .filter(option -> !option.steps().stream().map(this::visitId).toList().equals(previousStops))
+                    .toList();
+            if (!changed.isEmpty() || chat.describesChange(input.text())) {
+                options = changed;
+            }
         }
         if (options.isEmpty()) {
             if (weekend) {
                 updateRequest(requestId, next, Outcome.NO_MATCH);
             }
-            return new MessageResult(requestId, Outcome.NO_MATCH,
-                    "조건에 맞는 장소를 찾지 못했어요. 지역, 방문 시간이나 활동을 바꿔 보세요.", List.of(), null);
+            String noMatchAnswer = advisor.conversationalReply(
+                    input.text(),
+                    "현재 DB에서 해당 조건에 딱 맞는 장소를 찾지 못했습니다. 다른 동네나 활동(카페/맛집/전시/산책)을 제안해 주세요.",
+                    "조건에 딱 맞는 장소를 찾지 못했어요. 동네나 활동(카페·맛집·전시·산책)을 살짝 바꿔서 말씀해 주시면 바로 찾아올게요!");
+            return new MessageResult(requestId, Outcome.NO_MATCH, noMatchAnswer, List.of(), null);
         }
-        Plan plan = advisor.choose(options, next);
+        String fallbackAnswer;
+        Plan previewFirst = options.getFirst();
+        if (basePlan != null && next.replaceStep() != null
+                && next.replaceStep() <= basePlan.steps().size()
+                && next.replaceStep() <= previewFirst.steps().size()) {
+            String oldName = basePlan.steps().get(next.replaceStep() - 1).name();
+            String newName = previewFirst.steps().get(next.replaceStep() - 1).name();
+            fallbackAnswer = "요청하신 대로 " + oldName + " 대신 " + newName + "으로 교체해 왔습니다! (총 약 " + previewFirst.totalMinutes() + "분)";
+        } else {
+            fallbackAnswer = "빳대리가 코스를 짜왔습니다! 추천 코스는 " + previewFirst.summary() + "이며, 예상 소요 시간은 약 " + previewFirst.totalMinutes() + "분이에요.";
+        }
+        ChatAdvisor.Decision decision = advisor.chooseAndReply(input.text(), options, next, basePlan, fallbackAnswer);
+        Plan plan = decision.plan();
         Conditions stored = namedTarget == null ? next : replacement(next, previous.categories(), null, previous.maxStops());
         savePlan(requestId, plan, stored);
         updateRequest(requestId, stored, Outcome.PLAN_READY);
-        String answer = "추천 코스는 " + plan.summary() + "입니다. 예상 소요 시간은 " + plan.totalMinutes() + "분입니다.";
-        if (plan.steps().stream().anyMatch(step -> step.recommendationReason().contains("확인이 필요"))) {
-            answer += " 일부 장소는 방문 전 운영시간을 확인해 주세요.";
-        }
+        String answer = decision.reply();
         return new MessageResult(requestId, Outcome.PLAN_READY, answer, List.of(), plan);
     }
 
@@ -622,7 +759,7 @@ public class PlanService {
             category = current.kind().name();
         }
         return new Step(step.stepNo(), step.placeId(), step.name(), category, step.latitude(), step.longitude(),
-                start, end, step.travelMinutesFromPrevious(), step.recommendationReason(), info);
+                start, end, step.travelMinutesFromPrevious(), step.recommendationReason(), info, step.imageUrl());
     }
 
     private Conditions conditions(RequestRow row) { return decode(row.conditionsJson(), Conditions.class); }

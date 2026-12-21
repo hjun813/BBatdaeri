@@ -2,6 +2,7 @@
 import { ref, computed, watch } from "vue";
 import { useApp, clock, planPath, shortStation } from "./store";
 import { useRoute } from "vue-router";
+import BbatteryAgentWidget from "./BbatteryAgentWidget.vue";
 import {
   Zap,
   ArrowLeftRight,
@@ -297,6 +298,8 @@ const nav = [
       <span>마이</span>
     </RouterLink>
   </nav>
+
+  <BbatteryAgentWidget />
 
   <Transition name="toast-slide">
     <div v-if="s.notice" class="toast" role="status">

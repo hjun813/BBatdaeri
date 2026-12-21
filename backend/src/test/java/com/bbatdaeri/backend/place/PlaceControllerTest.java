@@ -2,6 +2,7 @@ package com.bbatdaeri.backend.place;
 
 import com.bbatdaeri.backend.config.SecurityConfig;
 import com.bbatdaeri.backend.place.controller.PlaceController;
+import com.bbatdaeri.backend.place.dto.PlaceSummaryResponse;
 import com.bbatdaeri.backend.place.mapper.PlaceMapper;
 import com.bbatdaeri.backend.place.model.Place;
 import com.bbatdaeri.backend.place.model.PlaceHours;
@@ -77,6 +78,11 @@ class PlaceControllerTest {
                 @Override
                 public List<PlaceHours> findHours(String placeId) {
                     return List.of(new PlaceHours(5, null, 720, 1260, 1230, false));
+                }
+
+                @Override
+                public List<PlaceSummaryResponse> searchPlaces(String category, String areaCode, String query, int limit) {
+                    return List.of();
                 }
             };
         }

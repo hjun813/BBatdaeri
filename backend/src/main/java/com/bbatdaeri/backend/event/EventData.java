@@ -14,7 +14,7 @@ public final class EventData {
     public enum Status { ACTIVE, CANCELED, STALE, STARTED }
     enum Source { CURATED, KOPIS }
 
-    public record Session(String sessionId, Kind kind, String title, String placeId, String venueName,
+    public record Session(String sessionId, Kind kind, String title, String posterUrl, String placeId, String venueName,
                           String areaCode, double latitude, double longitude, LocalDateTime startsAt,
                           LocalDateTime endsAt, String bookingUrl, Status status) {
         public SessionInfo info() {
@@ -25,12 +25,22 @@ public final class EventData {
     public record SessionInfo(String sessionId, Kind kind, OffsetDateTime startsAt, OffsetDateTime endsAt,
                               String bookingUrl, Status status) {}
 
-    public record SessionView(String title, String placeId, String venueName, String areaCode,
-                              double latitude, double longitude, SessionInfo session) {}
+    public record SessionView(String title, String posterUrl, String placeId, String venueName, String areaCode,
+                              double latitude, double longitude, SessionInfo session) {
+        public SessionView(String title, String placeId, String venueName, String areaCode,
+                           double latitude, double longitude, SessionInfo session) {
+            this(title, null, placeId, venueName, areaCode, latitude, longitude, session);
+        }
+    }
 
     record Venue(String id, String name, String areaCode, Double latitude, Double longitude) {}
-    record Input(String eventId, Kind kind, String title, Venue venue, OffsetDateTime startsAt,
-                 OffsetDateTime endsAt, String bookingUrl, boolean canceled) {}
+    record Input(String eventId, Kind kind, String title, String posterUrl, Venue venue, OffsetDateTime startsAt,
+                 OffsetDateTime endsAt, String bookingUrl, boolean canceled) {
+        Input(String eventId, Kind kind, String title, Venue venue, OffsetDateTime startsAt,
+              OffsetDateTime endsAt, String bookingUrl, boolean canceled) {
+            this(eventId, kind, title, null, venue, startsAt, endsAt, bookingUrl, canceled);
+        }
+    }
 
     public static OffsetDateTime local(LocalDateTime value) {
         return value.atOffset(ZoneOffset.UTC).atZoneSameInstant(SEOUL).toOffsetDateTime();

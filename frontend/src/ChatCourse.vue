@@ -51,7 +51,7 @@ function saveToRecords() {
       expectedPlanId: detail?.confirmation?.planId ?? null,
     });
     saved.value = true;
-    s.notify("월간 충전 기록에 코스를 저장했습니다.");
+    s.notify("이 안으로 결재 완료! 월간 충전 기록에 저장했습니다.");
   });
 }
 </script>
@@ -99,7 +99,7 @@ function saveToRecords() {
         >
           <BookmarkCheck v-if="saved" :size="14" :stroke-width="2.2" aria-hidden="true" />
           <BookmarkPlus v-else :size="14" :stroke-width="2.2" aria-hidden="true" />
-          <span>{{ saved ? "충전 기록에 저장됨" : "월간 충전 기록에 저장" }}</span>
+          <span>{{ saved ? "결재 완료 (기록 저장됨)" : "이 안으로 결재(기록 저장)" }}</span>
         </button>
         <RouterLink class="chat-detail-link" :to="courseLink(id, version, source)">
           <span>상세 보기</span>

@@ -12,6 +12,7 @@ import {
   modes,
   planPath,
   afterWorkInput,
+  formatDuration,
 } from "./store";
 import Options from "./Options.vue";
 import RouteMap from "./RouteMap.vue";
@@ -20,7 +21,14 @@ import {
   ArrowRight,
   SlidersHorizontal,
   RefreshCw,
-  Wand2,
+  Clock,
+  MapPin,
+  Sparkles,
+  Navigation,
+  ExternalLink,
+  Timer,
+  Home as HomeIcon,
+  TrainFront,
 } from "lucide-vue-next";
 
 const s = useApp(),
@@ -39,9 +47,77 @@ const editing = ref(false),
   rating = ref(4),
   memo = ref("");
 const chatText = ref(""),
-  mapOpen = ref(false),
+  mapOpen = ref(true),
   tab = ref("ALL");
 const placeDetails = ref({});
+const brokenImages = ref({});
+
+const categoryLabelMap = {
+  CAFE: "카페 · 티타임",
+  RESTAURANT: "식사 · 저녁",
+  FOOD: "맛집 · 카페",
+  CULTURE: "문화 · 전시",
+  OUTDOOR: "산책 · 야외",
+  ATTRACTION: "도심 명소",
+  SHOPPING: "쇼핑 · 몰링",
+  MOVIE: "영화",
+  PERFORMANCE: "공연",
+};
+
+function markBroken(placeId) {
+  brokenImages.value = { ...brokenImages.value, [placeId]: true };
+}
+
+function stepPhoto(step) {
+  if (step.imageUrl && !brokenImages.value[step.placeId]) {
+    return step.imageUrl;
+  }
+  const cat = step.category || "";
+  if (cat === "CAFE") return "/images/cafe.webp";
+  if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
+  if (cat === "OUTDOOR") return "/images/outdoor.webp";
+  if (step.name?.includes("도서관") || step.name?.includes("서점") || step.name?.includes("북")) {
+    return "/images/bookshop.webp";
+  }
+  return "/images/culture.webp";
+}
+
+function stayMinutes(step) {
+  if (!step.arriveAt || !step.leaveAt) return 60;
+  const diff = Math.round((Date.parse(step.leaveAt) - Date.parse(step.arriveAt)) / 60000);
+  return diff > 0 ? diff : 60;
+}
+
+function curationReason(step) {
+  const raw = step.recommendationReason || "";
+  const isLegacy =
+    !raw ||
+    raw.includes("이동 부담과 체류시간을 반영한 추천입니다") ||
+    raw.includes("앞 장소에서 이어서 방문할 수 있습니다");
+  if (!isLegacy) return raw;
+  const stay = stayMinutes(step);
+  const move = Math.max(1, step.travelMinutesFromPrevious ?? 5);
+  const prefix =
+    step.stepNo === 1
+      ? move <= 5
+        ? `출발지에서 약 ${move}분 컷! `
+        : `동선 이탈 없이 약 ${move}분이면 도착해요. `
+      : `앞 장소에서 약 ${move}분만 이동하면 바로 이어서 들를 수 있어요. `;
+  const name = step.name || "";
+  if (step.category === "CAFE" || name.includes("카페")) {
+    return `${prefix}${stay}분쯤 따뜻한 음료 한 잔하며 조용히 배터리를 채우기 좋은 카페예요.`;
+  }
+  if (step.category === "FOOD" || step.category === "RESTAURANT") {
+    return `${prefix}지친 하루 끝에 든든한 한 끼로 에너지를 채우기 딱 좋은 식사 스팟이에요.`;
+  }
+  if (step.category === "OUTDOOR") {
+    return `${prefix}선선한 바람 쐬며 약 ${stay}분 가볍게 걷기 좋아 머리가 맑아지는 산책 코스예요.`;
+  }
+  if (name.includes("도서관") || name.includes("서점") || name.includes("북")) {
+    return `${prefix}복잡한 소음을 피해 약 ${stay}분 동안 차분히 책과 공간에 몰입하기 좋은 힐링 스팟이에요.`;
+  }
+  return `${prefix}약 ${stay}분 정도 부담 없이 둘러보며 일상의 리듬을 바꾸기 좋은 여가 스팟이에요.`;
+}
 const afterWork = computed(() => detail.value?.contextType === "AFTER_WORK");
 const canRevise = computed(
   () => afterWork.value && detail.value.state !== "COMPLETED" && selected.value,
@@ -151,7 +227,7 @@ function confirmPlan() {
       expectedPlanId: detail.value.confirmation?.planId ?? null,
     });
     await load();
-    s.notify("이 코스로 일정을 확정했습니다.");
+    s.notify("이 안으로 결재(일정 확정)를 완료했습니다.");
   });
 }
 
@@ -297,96 +373,171 @@ onMounted(() =>
     </div>
 
     <div v-if="selected" class="result-grid">
-      <div>
+      <div class="detail-main-col">
+        <!-- 여가 큐레이션 요약 스탯 바 -->
+        <section class="card detail-summary-bar" aria-label="코스 요약">
+          <div class="detail-stat">
+            <span class="detail-stat-icon"><Timer :size="16" :stroke-width="2" /></span>
+            <div>
+              <small>총 소요 시간</small>
+              <strong>{{ formatDuration(selected.totalMinutes) }}</strong>
+            </div>
+          </div>
+          <div class="detail-stat">
+            <span class="detail-stat-icon"><HomeIcon :size="16" :stroke-width="2" /></span>
+            <div>
+              <small>{{ selected.estimatedHomeAt ? "예상 귀가" : "추천 스팟" }}</small>
+              <strong>
+                {{
+                  selected.estimatedHomeAt
+                    ? clock(selected.estimatedHomeAt) + " 귀가"
+                    : selected.steps.length + "곳 코스"
+                }}
+              </strong>
+            </div>
+          </div>
+          <div class="detail-stat">
+            <span class="detail-stat-icon"><TrainFront :size="16" :stroke-width="2" /></span>
+            <div>
+              <small>이동 · 예상 비용</small>
+              <strong>
+                {{ modes[detail.conditions.transport] || "대중교통" }}
+                <template v-if="selected.estimatedCostKrw != null && selected.estimatedCostKrw >= 0">
+                  · {{ amount(selected.estimatedCostKrw) }}
+                </template>
+              </strong>
+            </div>
+          </div>
+        </section>
+
         <p v-if="!shown.length" class="card">선택한 유형의 장소가 없습니다.</p>
-        <div class="timeline">
+        <div class="timeline detail-timeline">
           <article
             v-for="step in shown"
             :key="step.stepNo"
-            class="card step-card"
+            class="card step-card-rich"
           >
             <span class="marker">{{ step.stepNo }}</span>
-            <div>
-              <span class="eyebrow">
-                {{ clock(step.arriveAt) }} – {{ clock(step.leaveAt) }}
-              </span>
-              <h2>{{ step.name }}</h2>
-              <p class="why">{{ step.recommendationReason }}</p>
-              <small>이동 약 {{ step.travelMinutesFromPrevious }}분</small>
-              <ul v-if="placeDetails[step.placeId]?.hours.length">
-                <li
-                  v-for="(hours, index) in placeDetails[step.placeId].hours"
-                  :key="index"
-                >
-                  {{ hours.serviceDate || weekday[hours.weekday] }} ·
-                  {{
-                    hours.closed
-                      ? "휴무"
-                      : minutes(hours.startMinute) + "–" + minutes(hours.endMinute)
-                  }}
-                </li>
-              </ul>
-              <p v-else-if="placeDetails[step.placeId]" class="note">
-                등록된 운영시간 정보가 없습니다.
-              </p>
+
+            <div class="step-rich-top">
+              <div class="step-photo-wrap">
+                <img
+                  :src="stepPhoto(step)"
+                  :alt="step.name"
+                  class="step-photo"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  @error="markBroken(step.placeId)"
+                />
+                <span class="step-cat-badge">
+                  {{ categoryLabelMap[step.category] || "여가 스팟" }}
+                </span>
+              </div>
+
+              <div class="step-rich-info">
+                <div class="step-time-row">
+                  <span class="step-time-pill">
+                    <Clock :size="12" :stroke-width="2.2" aria-hidden="true" />
+                    {{ clock(step.arriveAt) }} – {{ clock(step.leaveAt) }}
+                  </span>
+                  <span class="step-meta-chip">약 {{ stayMinutes(step) }}분 체류</span>
+                  <span class="step-meta-chip">
+                    <MapPin :size="11" :stroke-width="2.1" aria-hidden="true" />
+                    이동 약 {{ step.travelMinutesFromPrevious }}분
+                  </span>
+                </div>
+
+                <h2>{{ step.name }}</h2>
+
+                <div class="step-curation-box">
+                  <Sparkles :size="14" :stroke-width="2.1" class="step-curation-icon" aria-hidden="true" />
+                  <p>{{ curationReason(step) }}</p>
+                </div>
+
+                <ul v-if="placeDetails[step.placeId]?.hours.length" class="step-hours-list">
+                  <li
+                    v-for="(hours, index) in placeDetails[step.placeId].hours"
+                    :key="index"
+                  >
+                    {{ hours.serviceDate || weekday[hours.weekday] }} ·
+                    {{
+                      hours.closed
+                        ? "휴무"
+                        : minutes(hours.startMinute) + "–" + minutes(hours.endMinute)
+                    }}
+                  </li>
+                </ul>
+                <p v-else-if="placeDetails[step.placeId]" class="step-hours-note">
+                  등록된 운영시간 정보가 없어요. 방문 전 지도에서 영업 여부를 가볍게 확인해 주세요.
+                </p>
+              </div>
             </div>
-            <div class="step-actions">
-              <button
-                type="button"
-                v-if="canRevise"
-                @click="swap(step.stepNo)"
-                :disabled="busy"
-              >
-                <RefreshCw :size="13" :stroke-width="2" aria-hidden="true" />
-                <span>장소 교체</span>
-              </button>
-              <button type="button" @click="showPlace(step)" :disabled="busy">
-                운영시간
-              </button>
-              <a
-                v-if="step.eventSession?.bookingUrl"
-                class="outline"
-                :href="step.eventSession.bookingUrl"
-                target="_blank"
-                rel="noopener"
-              >
-                예매처 열기 ↗
-              </a>
-              <a
-                class="outline"
-                target="_blank"
-                rel="noopener"
-                :href="
-                  'https://map.kakao.com/link/to/' +
-                  encodeURIComponent(step.name) +
-                  ',' +
-                  step.latitude +
-                  ',' +
-                  step.longitude
-                "
-              >
-                카카오 길찾기 ↗
-              </a>
-              <a
-                class="text-btn web-map"
-                target="_blank"
-                rel="noopener"
-                :href="
-                  'https://map.naver.com/p/search/' +
-                  encodeURIComponent(step.name)
-                "
-              >
-                네이버 지도 웹 ↗
-              </a>
+
+            <div class="step-rich-footer">
+              <div class="step-footer-left">
+                <button
+                  type="button"
+                  v-if="canRevise"
+                  class="step-pill-btn"
+                  @click="swap(step.stepNo)"
+                  :disabled="busy"
+                >
+                  <RefreshCw :size="13" :stroke-width="2" aria-hidden="true" />
+                  <span>다른 곳으로 교체</span>
+                </button>
+                <button
+                  type="button"
+                  class="step-pill-btn"
+                  @click="showPlace(step)"
+                  :disabled="busy"
+                >
+                  <Clock :size="13" :stroke-width="2" aria-hidden="true" />
+                  <span>{{ placeDetails[step.placeId] ? "운영시간 닫기" : "운영시간 확인" }}</span>
+                </button>
+              </div>
+
+              <div class="step-footer-right">
+                <a
+                  v-if="step.eventSession?.bookingUrl"
+                  class="step-link-btn is-primary"
+                  :href="step.eventSession.bookingUrl"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <span>예매처 열기</span>
+                  <ExternalLink :size="12" :stroke-width="2.1" />
+                </a>
+                <a
+                  class="step-link-btn"
+                  target="_blank"
+                  rel="noopener"
+                  :href="
+                    'https://map.kakao.com/link/to/' +
+                    encodeURIComponent(step.name) +
+                    ',' +
+                    step.latitude +
+                    ',' +
+                    step.longitude
+                  "
+                >
+                  <Navigation :size="12" :stroke-width="2.1" />
+                  <span>카카오 길찾기</span>
+                </a>
+                <a
+                  class="step-link-btn is-muted"
+                  target="_blank"
+                  rel="noopener"
+                  :href="
+                    'https://map.naver.com/p/search/' +
+                    encodeURIComponent(step.name)
+                  "
+                >
+                  <span>네이버 지도</span>
+                  <ExternalLink :size="11" :stroke-width="2" />
+                </a>
+              </div>
             </div>
           </article>
-        </div>
-        <div class="card total">
-          총 {{ selected.totalMinutes }}분
-          <template v-if="selected.estimatedHomeAt">
-            · {{ clock(selected.estimatedHomeAt) }} 귀가 예상
-          </template>
-          · {{ amount(selected.estimatedCostKrw) }}
         </div>
       </div>
 
@@ -446,8 +597,8 @@ onMounted(() =>
         >
           {{
             detail.confirmation
-              ? "이 코스로 확정 변경"
-              : "이 코스로 퇴근 계획 확정하기"
+              ? "이 안으로 재결재(변경)하기"
+              : "이 안으로 결재(확정)하기"
           }}
         </button>
       </aside>

@@ -68,7 +68,7 @@ class EventImport {
         var start = utc(entry.startsAt());
         var end = utc(entry.endsAt());
         events.upsertVenue(venue, "EVENT_" + source, entry.venue());
-        events.upsertEvent(event, source, external, entry.kind(), entry.title());
+        events.upsertEvent(event, source, external, entry.kind(), entry.title(), safeUrl(entry.posterUrl()));
         events.upsertSession(id("session", event + ":" + venue + ":" + start), event, venue,
                 start, end, fresh, entry.canceled() ? Status.CANCELED : Status.ACTIVE, entry.bookingUrl());
     }

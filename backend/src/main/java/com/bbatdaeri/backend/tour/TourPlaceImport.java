@@ -91,10 +91,24 @@ class TourPlaceImport {
             BigDecimal longitude = coordinate(item, "mapx", "124", "132");
             return new TourPlace("tourapi-" + id, id, name, type.category(), area, latitude, longitude,
                     type.typicalStayMinutes(), modifiedAt(item.path("modifiedtime").asText()),
-                    type == PlaceType.RESTAURANT ? foodType(item) : null);
+                    type == PlaceType.RESTAURANT ? foodType(item) : null, imageUrl(item));
         } catch (IllegalArgumentException error) {
             return null;
         }
+    }
+
+    private String imageUrl(JsonNode item) {
+        String raw = item.path("firstimage").asText("").strip();
+        if (raw.isEmpty()) {
+            raw = item.path("firstimage2").asText("").strip();
+        }
+        if (raw.isEmpty() || raw.length() > 1024) {
+            return null;
+        }
+        if (raw.startsWith("http://tong.visitkorea.or.kr/")) {
+            raw = "https://" + raw.substring("http://".length());
+        }
+        return raw.startsWith("https://") || raw.startsWith("http://") ? raw : null;
     }
 
     private String foodType(JsonNode item) {

@@ -14,7 +14,7 @@ public final class PlanDtos {
     public enum Fatigue { LOW, MEDIUM, HIGH }
     public enum Transport { WALK, TRANSIT, CAR }
     public enum State { DRAFT, CONFIRMED, COMPLETED }
-    public enum Category { FOOD, RESTAURANT, CAFE, CULTURE, OUTDOOR, ATTRACTION, MOVIE, PERFORMANCE }
+    public enum Category { FOOD, RESTAURANT, CAFE, CULTURE, OUTDOOR, ATTRACTION, SHOPPING, MOVIE, PERFORMANCE }
     public enum Outcome { PLAN_READY, NO_MATCH, AWAITING_MESSAGE, NEEDS_INPUT }
 
     public record Coordinate(@Schema(example = "37.5441") Double latitude,
@@ -42,12 +42,20 @@ public final class PlanDtos {
     public record Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                        OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
                        String recommendationReason,
-                       @JsonInclude(JsonInclude.Include.NON_NULL) SessionInfo eventSession) {
+                       @JsonInclude(JsonInclude.Include.NON_NULL) SessionInfo eventSession,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) String imageUrl) {
         public Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                     OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
                     String recommendationReason) {
             this(stepNo, placeId, name, category, latitude, longitude, arriveAt, leaveAt, travelMinutesFromPrevious,
-                    recommendationReason, null);
+                    recommendationReason, null, null);
+        }
+
+        public Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
+                    OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
+                    String recommendationReason, SessionInfo eventSession) {
+            this(stepNo, placeId, name, category, latitude, longitude, arriveAt, leaveAt, travelMinutesFromPrevious,
+                    recommendationReason, eventSession, null);
         }
     }
     public record Plan(String planId, String parentPlanId, String summary, int totalMinutes, Integer extraTravelMinutes,

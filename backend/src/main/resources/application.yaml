@@ -37,7 +37,7 @@ bbatdaeri:
   tour-import:
     base-url: ${BBATDAERI_TOUR_BASE_URL:https://apis.data.go.kr/B551011/KorService2}
     service-key: ${BBATDAERI_TOUR_API_KEY:}
-    content-types: ${BBATDAERI_TOUR_CONTENT_TYPES:39,12,14}
+    content-types: ${BBATDAERI_TOUR_CONTENT_TYPES:39,12,14,38}
     region: ${BBATDAERI_TOUR_REGION:ALL}
     cron: ${BBATDAERI_TOUR_CRON:-}
 
@@ -58,3 +58,6 @@ bbatdaeri:
   tmap:
     walking-url: ${BBATDAERI_TMAP_WALKING_URL:https://apis.openapi.sk.com/tmap/routes/pedestrian}
     app-key: ${BBATDAERI_TMAP_APP_KEY:}
+
+  odsay:
+    api-key: ${BBATDAERI_ODSAY_API_KEY:}

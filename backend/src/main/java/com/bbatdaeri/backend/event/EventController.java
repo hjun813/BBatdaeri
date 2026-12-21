@@ -40,7 +40,7 @@ public class EventController {
         }
         var stored = events.available(utc(date.atStartOfDay(SEOUL).toOffsetDateTime()),
                         utc(date.plusDays(1).atStartOfDay(SEOUL).toOffsetDateTime()), areaCode, kind, null, null, 0, 0, 100)
-                .stream().map(row -> new SessionView(row.title(), row.placeId(), row.venueName(), row.areaCode(),
+                .stream().map(row -> new SessionView(row.title(), row.posterUrl(), row.placeId(), row.venueName(), row.areaCode(),
                         row.latitude(), row.longitude(), row.info())).toList();
         if (kind == Kind.PERFORMANCE || !movies.enabled()) {
             return stored;

@@ -46,6 +46,7 @@ public class SecurityConfig {
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(requests -> requests.requestMatchers(PUBLIC_AUTH).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/places").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/routes/path").permitAll()
                         .requestMatchers("/actuator/health", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
                         .permitAll().anyRequest().authenticated())
                 .addFilterBefore(new AccessTokenFilter(jwt, json), AnonymousAuthenticationFilter.class)

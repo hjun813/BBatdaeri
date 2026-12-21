@@ -34,6 +34,9 @@ import {
   Clock,
   Map as MapIcon,
   List as ListIcon,
+  TrainFront,
+  Car,
+  Footprints,
 } from "lucide-vue-next";
 
 const s = useApp(),
@@ -45,8 +48,16 @@ const options = ref({ category: "MIX", availableMin: 180, time: "" });
 const filterOpen = ref(false),
   source = ref("current"),
   commute = ref(null),
+  selectedTransport = ref("TRANSIT"),
+  corridorOnly = ref(true),
   result = ref(null),
   activePlanIndex = ref(0);
+
+const transportModes = [
+  { key: "TRANSIT", label: "대중교통", icon: TrainFront },
+  { key: "WALK", label: "도보", icon: Footprints },
+  { key: "CAR", label: "자차", icon: Car },
+];
 const resultSource = ref("current");
 const resultOrigin = ref(null);
 const resultBattery = ref(s.battery);
@@ -63,6 +74,11 @@ const mobileView = ref("list"); // 'list' | 'map'
 
 // Today's Events
 const events = ref([]);
+const brokenPosters = ref({});
+
+function markPosterBroken(key) {
+  brokenPosters.value = { ...brokenPosters.value, [key]: true };
+}
 
 // Smooth battery percentage count-up/down
 const displayBattery = ref(s.battery);
@@ -105,6 +121,16 @@ const exploreTabs = [
 ];
 
 const areaLabels = {
+  KR_11680: "강남",
+  KR_11200: "성수·성동",
+  KR_11110: "종로",
+  KR_11140: "명동·을지로",
+  KR_11440: "마포·홍대",
+  KR_11710: "송파·잠실",
+  KR_11170: "용산·이태원",
+  KR_11350: "노원·중계",
+  KR_11650: "서초·교대",
+  KR_11560: "여의도·영등포",
   SEOUL_GANGNAM: "강남",
   SEOUL_SEONGDONG: "성수·성동",
   SEOUL_JONGNO: "종로",
@@ -122,11 +148,21 @@ const categoryLabels = {
   CULTURE: "문화·전시",
   OUTDOOR: "야외·산책",
   ATTRACTION: "볼거리",
+  SHOPPING: "쇼핑·몰링",
 };
 
 const transportShort = { WALK: "도보", TRANSIT: "이동", CAR: "차량" };
 
+const brokenPlaces = ref({});
+
+function markPlaceImageBroken(id) {
+  brokenPlaces.value = { ...brokenPlaces.value, [id]: true };
+}
+
 function placeImage(place) {
+  if (place.imageUrl && !brokenPlaces.value[place.placeId]) {
+    return place.imageUrl;
+  }
   const cat = place.foodType || place.category;
   if (cat === "CAFE") return "/images/cafe.webp";
   if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
@@ -176,15 +212,55 @@ const loadingSteps = computed(() => {
     commute.value?.workStation?.name && commute.value?.homeStation?.name
       ? `${shortStation(commute.value.workStation.name)} → ${shortStation(commute.value.homeStation.name)}`
       : "오늘의";
+  const batteryStep =
+    s.battery < 40
+      ? `배터리 ${s.battery}%시라니… 역세권 위주로 추리는 중입니다`
+      : s.battery >= 75
+        ? `배터리 ${s.battery}%시라니! 여유 있게 즐길 만한 곳까지 추리는 중입니다`
+        : `배터리 ${s.battery}%에 맞춰 부담 없는 역세권 스팟을 추리는 중입니다`;
   return [
-    `${routeText} 퇴근 동선을 확인하고 있어요`,
-    "현재 배터리 상태에 딱 맞는 충전 장소를 찾는 중...",
-    "귀가 시간을 고려해 최적 코스를 조합하고 있어요",
+    `${routeText} 퇴근길, 제가 먼저 지도 펼쳐보고 있습니다`,
+    batteryStep,
+    "귀가 시간 딱 맞춰서 퇴근안 3건 올립니다!",
   ];
 });
 
+function distanceKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function pointToSegmentKm(pLat, pLng, aLat, aLng, bLat, bLng) {
+  const cosLat = Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
+  const px = pLng * cosLat;
+  const py = pLat;
+  const ax = aLng * cosLat;
+  const ay = aLat;
+  const bx = bLng * cosLat;
+  const by = bLat;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projLat = ay + t * dy;
+  const projLng = (ax + t * dx) / (cosLat || 1);
+  return distanceKm(pLat, pLng, projLat, projLng);
+}
+
 const filteredPlaces = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
+  const raw = searchQuery.value.trim().toLowerCase();
+  const q = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
+  const isAreaSearch =
+    q && Object.keys(areaByKeyword).some((k) => q.includes(k));
+  const work = commute.value?.workStation;
+  const home = commute.value?.homeStation;
+  const maxCorridorKm = selectedTransport.value === "WALK" ? 2.2 : 3.2;
+
   return places.value.filter((p) => {
     const matchTab =
       activeTab.value === "ALL" ||
@@ -193,9 +269,22 @@ const filteredPlaces = computed(() => {
       p.foodType === activeTab.value;
     const matchQuery =
       !q ||
+      isAreaSearch ||
       p.name.toLowerCase().includes(q) ||
       areaName(p.areaCode).toLowerCase().includes(q);
-    return matchTab && matchQuery;
+    if (!matchTab || !matchQuery) return false;
+    if (corridorOnly.value && !q && work && home) {
+      const d = pointToSegmentKm(
+        Number(p.latitude),
+        Number(p.longitude),
+        work.latitude,
+        work.longitude,
+        home.latitude,
+        home.longitude,
+      );
+      return d <= maxCorridorKm;
+    }
+    return true;
   });
 });
 
@@ -238,9 +327,12 @@ const groupedEvents = computed(() => {
         key,
         title: item.title,
         venueName: item.venueName,
+        posterUrl: item.posterUrl || null,
         kind: item.session?.kind || "MOVIE",
         sessions: [],
       });
+    } else if (!map.get(key).posterUrl && item.posterUrl) {
+      map.get(key).posterUrl = item.posterUrl;
     }
     map.get(key).sessions.push(item.session);
   }
@@ -254,10 +346,56 @@ const groupedEvents = computed(() => {
     .slice(0, 6);
 });
 
-async function loadPlaces() {
+const areaByKeyword = {
+  강남: "KR_11680",
+  역삼: "KR_11680",
+  삼성: "KR_11680",
+  선릉: "KR_11680",
+  성수: "KR_11200",
+  성동: "KR_11200",
+  왕십리: "KR_11200",
+  종로: "KR_11110",
+  광화문: "KR_11110",
+  혜화: "KR_11110",
+  대학로: "KR_11110",
+  명동: "KR_11140",
+  을지로: "KR_11140",
+  홍대: "KR_11440",
+  마포: "KR_11440",
+  합정: "KR_11440",
+  잠실: "KR_11710",
+  송파: "KR_11710",
+  용산: "KR_11170",
+  이태원: "KR_11170",
+  노원: "KR_11350",
+  중계: "KR_11350",
+  서초: "KR_11650",
+  교대: "KR_11650",
+  여의도: "KR_11560",
+  영등포: "KR_11560",
+};
+
+let searchTimer;
+async function loadPlaces(keyword = "") {
   placesLoading.value = true;
   try {
-    const data = await s.api("/places?limit=60");
+    const params = new URLSearchParams({ limit: "60" });
+    const raw = keyword.trim();
+    const clean = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
+    if (clean) {
+      const matchedArea = Object.entries(areaByKeyword).find(([k]) =>
+        clean.includes(k),
+      );
+      if (matchedArea) {
+        params.set("areaCode", matchedArea[1]);
+      } else {
+        params.set("query", clean);
+      }
+    } else {
+      // Default to Seoul places so the initial map stays focused on Seoul
+      params.set("query", "KR_11");
+    }
+    const data = await s.api("/places?" + params.toString());
     places.value = Array.isArray(data) ? data : [];
   } catch {
     places.value = [];
@@ -265,6 +403,11 @@ async function loadPlaces() {
     placesLoading.value = false;
   }
 }
+
+watch(searchQuery, (val) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadPlaces(val), 260);
+});
 
 async function loadEvents() {
   if (!s.user) return;
@@ -284,6 +427,7 @@ onMounted(() => {
     run(async () => {
       commute.value = await s.loadCommute();
       if (commute.value?.workStation) source.value = "commute";
+      if (commute.value?.transport) selectedTransport.value = commute.value.transport;
     });
     loadEvents();
   }
@@ -296,6 +440,7 @@ watch(
       s.loadCommute().then((c) => {
         commute.value = c;
         if (c?.workStation) source.value = "commute";
+        if (c?.transport) selectedTransport.value = c.transport;
       }).catch(() => {});
       loadEvents();
     }
@@ -346,7 +491,7 @@ function create() {
             trip,
             options.value,
             chosenBattery,
-            commute.value?.transport ?? "WALK",
+            selectedTransport.value,
           ),
         ),
         minCraftDelay,
@@ -373,10 +518,42 @@ function create() {
         :hovered-place-id="hoveredPlaceId"
         :selected-place-id="selectedPlace?.placeId ?? null"
         :commute="commute"
+        :transport="selectedTransport"
         :active-plan="activePlan"
+        :active-plan-index="activePlanIndex"
         @select-place="selectPlace"
         @hover-place="(id) => (hoveredPlaceId = id)"
       />
+
+      <!-- 지도 하단 플로팅 코스 요약 바 -->
+      <Transition name="toast-slide">
+        <div v-if="activePlan && !selectedPlace" class="mt-route-bottom-bar card">
+          <div class="mt-route-bottom-info">
+            <span class="mt-route-bottom-eyebrow">빳대리 퇴근 제안 {{ activePlanIndex + 1 }}안</span>
+            <p class="mt-route-bottom-path">
+              <strong>{{ originDisplayName }}</strong>
+              <template v-for="step in activePlan.steps" :key="step.stepNo">
+                <span> → {{ step.name }}</span>
+              </template>
+              <span v-if="commute?.homeStation">
+                → {{ stationLabel(commute.homeStation.name) }}
+              </span>
+              <i>|</i>
+              <span>약 {{ formatDuration(activePlan.totalMinutes) }}</span>
+            </p>
+            <div class="mt-route-bottom-track">
+              <div class="mt-route-bottom-fill"></div>
+            </div>
+          </div>
+          <RouterLink
+            class="btn-neutral mt-route-bottom-btn"
+            :to="courseLink(result.requestId, activePlan.planId, resultSource)"
+          >
+            <span>상세 · 길안내</span>
+            <ArrowRight :size="14" :stroke-width="2" />
+          </RouterLink>
+        </div>
+      </Transition>
 
       <!-- 지도 위 선택된 장소 플로팅 프리뷰 카드 -->
       <Transition name="toast-slide">
@@ -393,6 +570,8 @@ function create() {
             :src="placeImage(selectedPlace)"
             :alt="selectedPlace.name"
             class="map-popover-thumb"
+            referrerpolicy="no-referrer"
+            @error="markPlaceImageBroken(selectedPlace.placeId)"
           />
           <div class="map-popover-body">
             <span class="map-popover-cat">
@@ -464,13 +643,13 @@ function create() {
           </span>
         </div>
 
-        <!-- 빳대리 시그니처: 컴팩트 배터리 바 + 마스코트 + 원클릭 코스 추천 -->
+        <!-- 빳대리 시그니처: 컴팩트 배터리 바(프리셋 + 직접 슬라이더) + 마스코트 + 원클릭 코스 추천 -->
         <div class="mt-battery-strip">
           <div class="mt-battery-main">
             <img
               class="mt-battery-mascot"
               :src="
-                s.battery === 20
+                s.battery < 40
                   ? '/images/bb_mascot/bb_zero.png'
                   : '/images/bb_mascot/bb_basic.png'
               "
@@ -487,12 +666,12 @@ function create() {
                     {{ tone.label }}
                   </span>
                 </div>
-                <div class="mt-fatigue-pills" role="group" aria-label="피로도 선택">
+                <div class="mt-fatigue-pills" role="group" aria-label="피로도 빠른 선택">
                   <button
                     type="button"
                     v-for="[n, label, key] in batteries"
                     :key="n"
-                    :class="['mt-fatigue-btn', 'is-' + key, { active: s.battery === n }]"
+                    :class="['mt-fatigue-btn', 'is-' + key, { active: tone.key === key }]"
                     @click="s.battery = n"
                   >
                     <TossEmoji :symbol="batteryEmojis[key]" :size="14" />
@@ -502,15 +681,26 @@ function create() {
               </div>
 
               <div class="mt-battery-bar-row">
-                <div class="mt-battery-track">
-                  <div
-                    class="mt-battery-fill"
-                    :style="{
-                      width: s.battery + '%',
-                      background: tone.gradient,
-                      boxShadow: tone.glow,
-                    }"
-                  ></div>
+                <div class="mt-battery-slider-wrap">
+                  <div class="mt-battery-track">
+                    <div
+                      class="mt-battery-fill"
+                      :style="{
+                        width: s.battery + '%',
+                        background: tone.gradient,
+                        boxShadow: tone.glow,
+                      }"
+                    ></div>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="5"
+                    v-model.number="s.battery"
+                    class="mt-battery-slider"
+                    aria-label="내 퇴근 배터리 직접 조절"
+                  />
                 </div>
                 <button
                   type="button"
@@ -532,8 +722,8 @@ function create() {
             <Search :size="16" :stroke-width="1.9" class="mt-search-icon" aria-hidden="true" />
             <input
               v-model="searchQuery"
-              type="search"
-              placeholder="장소, 동네 이름으로 검색 (예: 성수, 서점, 카페)"
+              type="text"
+              placeholder="장소, 동네 이름으로 검색 (예: 강남역, 성수, 카페)"
               aria-label="장소 검색"
             />
             <button
@@ -578,6 +768,34 @@ function create() {
           </div>
         </div>
 
+        <!-- 이동 수단 빠른 전환 + 동선 반경 필터 바 -->
+        <div class="mt-mode-bar">
+          <div class="mt-transport-pills" role="radiogroup" aria-label="이동 수단 선택">
+            <button
+              type="button"
+              role="radio"
+              v-for="m in transportModes"
+              :key="m.key"
+              class="mt-transport-pill"
+              :class="{ active: selectedTransport === m.key }"
+              :aria-checked="selectedTransport === m.key"
+              @click="selectedTransport = m.key"
+            >
+              <component :is="m.icon" :size="13" :stroke-width="2" aria-hidden="true" />
+              <span>{{ m.label }}</span>
+            </button>
+          </div>
+          <button
+            v-if="commute && !searchQuery.trim()"
+            type="button"
+            class="mt-corridor-toggle"
+            :class="{ active: corridorOnly }"
+            @click="corridorOnly = !corridorOnly"
+          >
+            <span>{{ corridorOnly ? "동선 주변만" : "서울 전체" }}</span>
+          </button>
+        </div>
+
         <!-- 카테고리 탭 (Mindtrip 'For you / Experiences / Restaurants' 스타일) -->
         <nav class="mt-tabs" aria-label="탐색 카테고리">
           <button
@@ -613,7 +831,7 @@ function create() {
                 height="38"
               />
               <div>
-                <h2>추천 퇴근 코스</h2>
+                <h2>빳대리의 퇴근 제안서 ({{ picks.length }}안)</h2>
                 <p class="mt-section-sub">
                   {{ originDisplayName }} 출발 · {{ clock(result.conditions.visitAt) }} 기준 ·
                   <strong :style="{ color: resultTone.color }">{{ resultTone.label }} 맞춤</strong>
@@ -708,7 +926,9 @@ function create() {
                     :src="placeImage(place)"
                     :alt="place.name"
                     loading="lazy"
+                    referrerpolicy="no-referrer"
                     class="shelf-thumb"
+                    @error="markPlaceImageBroken(place.placeId)"
                   />
                   <div class="shelf-card-actions">
                     <button
@@ -776,11 +996,24 @@ function create() {
                   class="event-poster mt-event-poster"
                   :class="ev.kind === 'MOVIE' ? 'is-movie' : 'is-perf'"
                 >
+                  <img
+                    v-if="ev.posterUrl && !brokenPosters[ev.key]"
+                    :src="ev.posterUrl"
+                    :alt="ev.title"
+                    class="event-poster-img"
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    @error="markPosterBroken(ev.key)"
+                  />
                   <span class="event-poster-kind">
                     <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="12" />
                     <span>{{ ev.kind === "MOVIE" ? "영화" : "공연" }}</span>
                   </span>
-                  <div class="event-poster-art" aria-hidden="true">
+                  <div
+                    v-if="!ev.posterUrl || brokenPosters[ev.key]"
+                    class="event-poster-art"
+                    aria-hidden="true"
+                  >
                     <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="32" />
                   </div>
                 </div>

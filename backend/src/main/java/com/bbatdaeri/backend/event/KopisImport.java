@@ -93,6 +93,11 @@ class KopisImport {
             LocalDate from = LocalDate.parse(value(show, "prfpdfrom"), DAY);
             LocalDate last = LocalDate.parse(value(show, "prfpdto"), DAY);
             String url = EventImport.safeUrl(value(show, "relateurl"));
+            String rawPoster = value(show, "poster");
+            if (rawPoster.startsWith("http://www.kopis.or.kr/")) {
+                rawPoster = "https://" + rawPoster.substring("http://".length());
+            }
+            String poster = EventImport.safeUrl(rawPoster);
             String title = value(show, "prfnm");
             Venue hall = hall(show, venue);
             for (LocalDate date = from.isAfter(today) ? from : today; date.isBefore(until) && !date.isAfter(last); date = date.plusDays(1)) {
@@ -100,7 +105,7 @@ class KopisImport {
                 if (times != null) {
                     for (var time : times) {
                         var start = date.atTime(time).atZone(SEOUL).toOffsetDateTime();
-                        sessions.add(new Input(id, Kind.PERFORMANCE, title, hall, start, start.plusMinutes(runtime), url, false));
+                        sessions.add(new Input(id, Kind.PERFORMANCE, title, poster, hall, start, start.plusMinutes(runtime), url, false));
                     }
                 }
             }

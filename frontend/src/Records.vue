@@ -257,7 +257,7 @@ async function quickConfirm(p) {
       planId,
       expectedPlanId: null,
     });
-    s.notify("이 코스로 일정을 확정했습니다.");
+    s.notify("이 안으로 결재(일정 확정)를 완료했습니다.");
     await load();
   } catch (e) {
     error.value = e.message;
@@ -467,7 +467,7 @@ async function confirmDelete() {
               @click="quickConfirm(p)"
             >
               <CheckCircle2 :size="14" :stroke-width="2.2" aria-hidden="true" />
-              <span>{{ actionBusyId === p.requestId ? "확정 중…" : "일정 확정" }}</span>
+              <span>{{ actionBusyId === p.requestId ? "결재 중…" : "이 안으로 결재(확정)하기" }}</span>
             </button>
             <RouterLink class="record-detail-link" :to="'/plans/' + p.requestId">
               <span>상세 보기</span>

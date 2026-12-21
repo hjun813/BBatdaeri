@@ -78,19 +78,29 @@ onMounted(() => run(loadSessions));
     <article
       v-for="item in items"
       :key="item.session.sessionId"
-      class="card list-item"
+      class="card list-item explore-session-card"
     >
-      <h2>{{ clock(item.session.startsAt) }} · {{ item.title }}</h2>
-      <p>{{ item.venueName }} · {{ clock(item.session.endsAt) }} 종료</p>
-      <a
-        v-if="item.session.bookingUrl"
-        class="text-btn"
-        :href="item.session.bookingUrl"
-        target="_blank"
-        rel="noopener"
-      >
-        예매처 열기 ↗
-      </a>
+      <img
+        v-if="item.posterUrl"
+        :src="item.posterUrl"
+        :alt="item.title"
+        class="explore-session-poster"
+        loading="lazy"
+        referrerpolicy="no-referrer"
+      />
+      <div class="explore-session-body">
+        <h2>{{ clock(item.session.startsAt) }} · {{ item.title }}</h2>
+        <p>{{ item.venueName }} · {{ clock(item.session.endsAt) }} 종료</p>
+        <a
+          v-if="item.session.bookingUrl"
+          class="text-btn"
+          :href="item.session.bookingUrl"
+          target="_blank"
+          rel="noopener"
+        >
+          예매처 열기 ↗
+        </a>
+      </div>
     </article>
   </div>
 </template>

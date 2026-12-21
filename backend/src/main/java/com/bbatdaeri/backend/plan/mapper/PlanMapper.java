@@ -97,8 +97,12 @@ public interface PlanMapper {
 
     @Select("""
             SELECT s.step_no, s.place_id, COALESCE(s.event_title, p.name) AS name, p.category, p.latitude, p.longitude,
-                   s.arrive_at, s.leave_at, s.travel_min_from_prev, s.recommendation_reason, s.event_session_id
-            FROM plan_steps s JOIN places p ON p.place_id = s.place_id WHERE s.plan_id = #{planId} ORDER BY s.step_no
+                   s.arrive_at, s.leave_at, s.travel_min_from_prev, s.recommendation_reason, s.event_session_id,
+                   p.image_url
+            FROM plan_steps s
+            JOIN places p ON p.place_id = s.place_id
+            WHERE s.plan_id = #{planId}
+            ORDER BY s.step_no
             """)
     List<StepRow> steps(String planId);
 
@@ -118,7 +122,7 @@ public interface PlanMapper {
     void complete(String id);
 
     @Select("""
-            SELECT DISTINCT st.place_id
+            SELECT st.place_id
             FROM plan_steps st
             JOIN plans p ON p.plan_id = st.plan_id
             JOIN plan_requests r ON r.request_id = p.request_id
@@ -126,7 +130,8 @@ public interface PlanMapper {
             WHERE s.user_id = #{userId}
               AND r.deleted_at IS NULL
               AND r.created_at >= UTC_TIMESTAMP(6) - INTERVAL #{days} DAY
-            ORDER BY r.created_at DESC
+            GROUP BY st.place_id
+            ORDER BY MAX(r.created_at) DESC
             LIMIT 30
             """)
     List<String> recentPlaceIds(@Param("userId") String userId, @Param("days") int days);
