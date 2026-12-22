@@ -17,13 +17,24 @@ public class TourBatch {
     private final TourPlaceImport importer;
     private final String types;
     private final String region;
+    private final String serviceKey;
 
     TourBatch(BatchLock lock, TourPlaceImport importer, @Value("${bbatdaeri.tour-import.content-types}") String types,
-              @Value("${bbatdaeri.tour-import.region}") String region) {
+              @Value("${bbatdaeri.tour-import.region}") String region,
+              @Value("${bbatdaeri.tour-import.service-key:}") String serviceKey) {
         this.lock = lock;
         this.importer = importer;
         this.types = types;
         this.region = region;
+        this.serviceKey = serviceKey == null ? "" : serviceKey.strip();
+    }
+
+    public void runIfConfigured() {
+        if (serviceKey.isEmpty()) {
+            log.info("BBATDAERI_TOUR_API_KEY가 비어 있어 TourAPI 초기 수집을 건너뜁니다.");
+            return;
+        }
+        run();
     }
 
     public void run() {

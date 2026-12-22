@@ -50,4 +50,7 @@ public interface PlaceMapper {
                                             @Param("areaCode") String areaCode,
                                             @Param("query") String query,
                                             @Param("limit") int limit);
+
+    @Select("SELECT COUNT(*) FROM places WHERE is_active = TRUE AND LEFT(source_type, 6) <> 'EVENT_'")
+    long countActiveNonEventPlaces();
 }
