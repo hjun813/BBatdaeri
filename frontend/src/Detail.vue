@@ -709,7 +709,7 @@ onMounted(() =>
         </button>
         <button
           type="button"
-          v-if="canRevise && selected.planId !== detail.confirmation?.planId"
+          v-if="detail.state !== 'COMPLETED' && selected.planId !== detail.confirmation?.planId"
           class="primary full confirm-cta-btn"
           @click="confirmPlan"
           :disabled="busy"

@@ -1,4 +1,5 @@
 <script setup>
+import { loadKakaoSdk } from "./kakaoMaps";
 import { computed, reactive, ref, onMounted, onBeforeUnmount } from "vue";
 import { useApp } from "./store";
 
@@ -55,7 +56,7 @@ const canSaveCommute = computed(() => !busy.value && selected.value.every(Boolea
 const canvas = ref(null), ready = ref(false), error = ref(""), message = ref("");
 const mapPanel = ref(null);
 let panelObserver;
-let maps, map, places, observer, timer, script, disposed = false;
+let maps, map, places, observer, disposed = false;
 let pins = [];
 
 onMounted(() => {
@@ -123,47 +124,32 @@ function draw() {
   }
 }
 
-function failed() {
-  if (!disposed) error.value = "카카오맵을 열 수 없어요. 네트워크와 JavaScript 키, 등록 도메인을 확인해 주세요.";
-}
-function initialize() {
-  if (disposed) return;
-  try {
-    maps = window.kakao.maps;
-    maps.load(() => {
-      if (disposed) return;
-      try {
-        places = new maps.services.Places();
-        map = new maps.Map(canvas.value, { center: new maps.LatLng(37.5665, 126.978), level: 7 });
-        observer = new ResizeObserver(() => { map.relayout(); draw(); });
-        observer.observe(canvas.value);
-        clearTimeout(timer);
-        error.value = "";
-        ready.value = true;
-      } catch { failed(); }
-    });
-  } catch { failed(); }
-}
-onMounted(() => {
+const localMapUrl = location.hostname === "127.0.0.1"
+  ? location.href.replace("://127.0.0.1", "://localhost") : null;
+
+onMounted(async () => {
   if (!key) {
     error.value = "frontend/.env에 VITE_KAKAO_MAP_KEY를 설정하고 개발 서버를 다시 시작해 주세요.";
     return;
   }
-  timer = setTimeout(failed, 15000);
-  if (window.kakao?.maps) return initialize();
-  script = document.createElement("script");
-  script.src = "https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey=" + encodeURIComponent(key);
-  script.onload = initialize;
-  script.onerror = failed;
-  document.head.appendChild(script);
+  try {
+    const kakao = await loadKakaoSdk(key);
+    if (disposed) return;
+    maps = kakao.maps;
+    places = new maps.services.Places();
+    map = new maps.Map(canvas.value, { center: new maps.LatLng(37.5665, 126.978), level: 7 });
+    observer = new ResizeObserver(() => { map.relayout(); draw(); });
+    observer.observe(canvas.value);
+    draw();
+    ready.value = true;
+  } catch {
+    if (!disposed) error.value = "카카오맵을 열 수 없어요. 네트워크와 JavaScript 키, 등록 도메인을 확인해 주세요.";
+  }
 });
 onBeforeUnmount(() => {
   disposed = true;
-  clearTimeout(timer);
   panelObserver?.disconnect();
   observer?.disconnect();
-  script?.remove();
-
 });
 
 function lookup(keyword, callback) {
@@ -314,7 +300,9 @@ async function save() {
   </section>
   <aside ref="mapPanel" class="station-map">
     <div ref="canvas" class="route-map"></div>
-    <p v-if="!ready" class="note" role="status">{{ error || "카카오맵을 불러오는 중…" }}</p>
+    <p v-if="!ready" class="note" role="status">{{ error || "카카오맵을 불러오는 중…" }}
+      <a v-if="error && localMapUrl" :href="localMapUrl">localhost에서 다시 열기</a>
+    </p>
   </aside>
   </div>
 </template>

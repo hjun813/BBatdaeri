@@ -1,4 +1,5 @@
 <script setup>
+import { loadKakaoSdk } from "./kakaoMaps";
 import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -67,31 +68,6 @@ function writeStoredRoute(key, data) {
   } catch {
     // Ignore storage quota / private mode errors
   }
-}
-
-function loadKakaoSdk(key) {
-  if (window.kakao?.maps?.Map) return Promise.resolve(window.kakao);
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector('script[data-kakao-maps="1"]');
-    if (existing) {
-      existing.addEventListener("load", () => window.kakao.maps.load(() => resolve(window.kakao)));
-      existing.addEventListener("error", reject);
-      return;
-    }
-    const script = document.createElement("script");
-    script.dataset.kakaoMaps = "1";
-    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&autoload=false`;
-    script.async = true;
-    script.onload = () => {
-      if (window.kakao?.maps?.load) {
-        window.kakao.maps.load(() => resolve(window.kakao));
-      } else {
-        reject(new Error("Kakao Maps SDK load failed"));
-      }
-    };
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
 }
 
 function routeMeta(transport) {
@@ -718,6 +694,7 @@ onMounted(async () => {
   if (kakaoKey) {
     try {
       const K = await loadKakaoSdk(kakaoKey);
+      if (!mapEl.value) return;
       usingKakao.value = true;
       kakaoMap = new K.maps.Map(mapEl.value, {
         center: new K.maps.LatLng(37.5326, 127.0246),
@@ -736,6 +713,7 @@ onMounted(async () => {
       usingKakao.value = false;
     }
   }
+  if (!mapEl.value) return;
   initLeaflet();
 });
 

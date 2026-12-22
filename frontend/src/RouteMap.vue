@@ -1,4 +1,5 @@
 <script setup>
+import { loadKakaoSdk } from "./kakaoMaps";
 import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -18,37 +19,6 @@ let leafletMap, leafletOverlay;
 let kakaoMap, resizeObserver;
 let kakaoObjects = [];
 let drawSeq = 0;
-
-function loadKakaoSdk(key) {
-  if (window.kakao?.maps?.Map) return Promise.resolve(window.kakao);
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector('script[data-kakao-maps="1"]');
-    if (existing) {
-      if (window.kakao?.maps?.load) {
-        window.kakao.maps.load(() => resolve(window.kakao));
-      } else {
-        existing.addEventListener("load", () =>
-          window.kakao.maps.load(() => resolve(window.kakao)),
-        );
-        existing.addEventListener("error", reject);
-      }
-      return;
-    }
-    const script = document.createElement("script");
-    script.dataset.kakaoMaps = "1";
-    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&autoload=false`;
-    script.async = true;
-    script.onload = () => {
-      if (window.kakao?.maps?.load) {
-        window.kakao.maps.load(() => resolve(window.kakao));
-      } else {
-        reject(new Error("Kakao Maps SDK load failed"));
-      }
-    };
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
-}
 
 async function fetchRealSegments(waypoints) {
   if (waypoints.length < 2) return [];
@@ -220,6 +190,7 @@ onMounted(async () => {
   if (kakaoKey && !props.commute) {
     try {
       const kakao = await loadKakaoSdk(kakaoKey);
+      if (!element.value) return;
       const first = props.steps?.[0];
       kakaoMap = new kakao.maps.Map(element.value, {
         center: new kakao.maps.LatLng(
@@ -235,6 +206,7 @@ onMounted(async () => {
       // Fallback to Leaflet if Kakao SDK blocked
     }
   }
+  if (!element.value) return;
   initLeaflet();
   if (props.commute) {
     resizeObserver = new ResizeObserver(() => leafletMap.invalidateSize({ animate: false }));
