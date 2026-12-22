@@ -53,8 +53,20 @@ const isCommuteDirty = computed(() => snapshot.value !== initial.value);
 const canSaveCommute = computed(() => !busy.value && selected.value.every(Boolean) && (isCommuteDirty.value || !s.commute?.isPlace));
 
 const canvas = ref(null), ready = ref(false), error = ref(""), message = ref("");
+const mapPanel = ref(null);
+let panelObserver;
 let maps, map, places, observer, timer, script, disposed = false;
 let pins = [];
+
+onMounted(() => {
+  const panel = mapPanel.value;
+  panelObserver = new ResizeObserver(([entry]) => {
+    if (getComputedStyle(panel).alignSelf !== "stretch" || entry.contentRect.height === 0) return;
+    panel.style.setProperty("--place-map-height", `${entry.contentRect.height}px`);
+    panelObserver.disconnect();
+  });
+  panelObserver.observe(panel);
+});
 
 onMounted(async () => {
   try {
@@ -148,6 +160,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   clearTimeout(timer);
+  panelObserver?.disconnect();
   observer?.disconnect();
   script?.remove();
 
@@ -199,7 +212,7 @@ async function save() {
       <div class="preview-node">
         <span class="preview-role">직장</span>
         <div class="preview-station">
-          <strong>{{ selected[0]?.name || "미선택" }}</strong>
+          <strong :title="selected[0]?.name">{{ selected[0]?.name || "미선택" }}</strong>
         </div>
       </div>
 
@@ -216,7 +229,7 @@ async function save() {
       <div class="preview-node is-right">
         <span class="preview-role">집</span>
         <div class="preview-station">
-          <strong>{{ selected[1]?.name || "미선택" }}</strong>
+          <strong :title="selected[1]?.name">{{ selected[1]?.name || "미선택" }}</strong>
         </div>
       </div>
     </div>
@@ -297,9 +310,9 @@ async function save() {
         }}
       </button>
     </form>
-    <p class="note" role="status">{{ message || "저장하면 이 동선으로 추천받아요. 기존 지하철 동선은 유지돼요." }}</p>
+    <p v-if="message" class="note" role="status">{{ message }}</p>
   </section>
-  <aside class="station-map">
+  <aside ref="mapPanel" class="station-map">
     <div ref="canvas" class="route-map"></div>
     <p v-if="!ready" class="note" role="status">{{ error || "카카오맵을 불러오는 중…" }}</p>
   </aside>
@@ -307,8 +320,67 @@ async function save() {
 </template>
 
 <style scoped>
-.route-map { border-radius: 14px; overflow: hidden; }
+.route-map { position: absolute; inset: 0; border-radius: 14px; overflow: hidden; }
 .station-map { position: relative; justify-content: center; }
 .station-map p { position: absolute; inset-inline: 12px; overflow-wrap: anywhere; }
-.preview-station strong { overflow-wrap: anywhere; }
+.preview-node { max-width: 100%; }
+.preview-station { min-width: 0; max-width: 100%; }
+.preview-station strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (width > 700px) {
+  .commute-preview {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 4px;
+  }
+
+  .preview-node {
+    display: contents;
+  }
+
+  .preview-role {
+    grid-area: 1 / 1;
+  }
+
+  .preview-station {
+    grid-area: 2 / 1;
+  }
+
+  .preview-node.is-right .preview-role {
+    grid-column: 2;
+    justify-self: end;
+  }
+
+  .preview-node.is-right .preview-station {
+    grid-column: 2;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .preview-connector {
+    grid-area: 1 / 1 / 2 / -1;
+    position: relative;
+    margin-inline: 58px;
+    padding-inline: 14px;
+  }
+
+  .preview-arrow {
+    position: absolute;
+    inset-inline-end: 0;
+  }
+}
+
+@container (width > 960px) {
+  .commute-layout {
+    max-width: 1304px;
+  }
+
+  .station-map {
+    width: 100%;
+    height: var(--place-map-height, auto);
+    aspect-ratio: auto;
+    margin-top: 0;
+    align-self: stretch;
+  }
+}
 </style>

@@ -3,6 +3,8 @@ package com.bbatdaeri.backend.event;
 import com.bbatdaeri.backend.event.EventData.*;
 import com.bbatdaeri.backend.event.EventImport.PerformanceUpdate;
 import com.bbatdaeri.backend.tour.TourRegionResolver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.w3c.dom.Element;
@@ -17,6 +19,7 @@ import static com.bbatdaeri.backend.event.KopisClient.value;
 
 @Service
 class KopisImport {
+    private static final Logger log = LoggerFactory.getLogger(KopisImport.class);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("uuuu.MM.dd");
     private final KopisClient client;
     private final EventImport store;
@@ -55,7 +58,11 @@ class KopisImport {
                     throw new IllegalStateException("공연 목록에 ID가 없는 항목이 있습니다.");
                 }
                 if (seen.add(id)) {
-                    results.add(performance(id, client.details(id), today, until, venues));
+                    try {
+                        results.add(performance(id, client.details(id), today, until, venues));
+                    } catch (KopisClient.ItemUnavailable unavailable) {
+                        log.warn("KOPIS 공연 {} 갱신 건너뜀. {}", id, unavailable.getMessage());
+                    }
                 }
             }
             if (rows.size() < KopisClient.PAGE_SIZE) {

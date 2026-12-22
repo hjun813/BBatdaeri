@@ -128,13 +128,13 @@ $rows = @(
 
 ### 실제 공연 수집과 자동 갱신
 
-`backend/.env`에 `BBATDAERI_KOPIS_API_KEY`를 넣고 아래 명령을 실행합니다. 기본 수집 범위는 한국 시간 기준 오늘부터 14일이며 `BBATDAERI_KOPIS_DAYS`로 1~31일을 지정할 수 있습니다. 목록·상세·시설 데이터를 연결하며, 시작 시간이 명확한 요일별 시간표만 회차로 펼칩니다. 날짜 예외나 시간이 불명확한 항목은 공식 시간표를 확인해 검수 파일로 등록할 수 있습니다. [KOPIS Open API 개발가이드](https://kopis.or.kr/upload/openApi/%EA%B3%B5%EC%97%B0%EC%98%88%EC%88%A0%ED%86%B5%ED%95%A9%EC%A0%84%EC%82%B0%EB%A7%9DOpenAPI%EA%B0%9C%EB%B0%9C%EA%B0%80%EC%9D%B4%EB%93%9C.pdf)
+`backend/.env`에 `BBATDAERI_KOPIS_API_KEY`를 넣으면 `local` 프로필의 API 서버가 시작 직후 백그라운드에서 공연을 수집합니다. 첫 수집이 끝난 뒤 영화·공연 화면에서 공연 회차를 조회할 수 있습니다. 즉시 수동 수집이 필요하면 아래 명령을 실행합니다. 기본 수집 범위는 한국 시간 기준 오늘부터 14일이며 `BBATDAERI_KOPIS_DAYS`로 1~31일을 지정할 수 있습니다. 목록·상세·시설 데이터를 연결하며, 시작 시간이 명확한 요일별 시간표만 회차로 펼칩니다. 날짜 예외나 시간이 불명확한 항목은 공식 시간표를 확인해 검수 파일로 등록할 수 있습니다. [KOPIS Open API 개발가이드](https://kopis.or.kr/upload/openApi/%EA%B3%B5%EC%97%B0%EC%98%88%EC%88%A0%ED%86%B5%ED%95%A9%EC%A0%84%EC%82%B0%EB%A7%9DOpenAPI%EA%B0%9C%EB%B0%9C%EA%B0%80%EC%9D%B4%EB%93%9C.pdf)
 
 ```powershell
 .\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=local,kopis-import' '-Dspring-boot.run.arguments=--spring.config.location=classpath:/ --spring.main.web-application-type=none'
 ```
 
-API 서버를 켜 두면 `.env`에 설정한 Spring cron으로 아래 작업을 한국 시간에 실행합니다. 기본값 `-`는 자동 실행을 끕니다.
+API 서버를 켜 두면 `.env`에 설정한 Spring cron으로 아래 작업을 한국 시간에 실행합니다. `local` 프로필의 KOPIS 갱신은 기본적으로 매일 04시 20분에 실행됩니다. cron 값 `-`는 정기 실행을 끕니다.
 
 | 환경 변수 | 설정 예시 | 실행 |
 | --- | --- | --- |
@@ -142,9 +142,11 @@ API 서버를 켜 두면 `.env`에 설정한 Spring cron으로 아래 작업을 
 | `BBATDAERI_KOPIS_CRON` | `0 20 4 * * *` | 매일 04시 20분 KOPIS 수집 |
 | `BBATDAERI_EVENT_FILE_CRON` | `0 30 5 * * *` | 매일 05시 30분 `BBATDAERI_EVENT_FILE`의 검수 회차 수집 |
 
-같은 공급처·작품·장소·시작 시각은 기존 회차를 갱신합니다. KOPIS 호출이 실패하면 마지막 저장 데이터를 유지하며, 자동 수집 회차는 72시간 동안 갱신되지 않으면 추천에서 제외합니다. 실패 후에는 같은 명령으로 다시 실행할 수 있습니다.
+같은 공급처·작품·장소·시작 시각은 기존 회차를 갱신합니다. KOPIS가 특정 공연이나 공연장 상세 조회에 400 또는 404를 반환하면 해당 공연의 기존 데이터를 유지하고 나머지 공연을 수집합니다. 목록 조회 등 수집 전체가 실패한 경우에도 마지막 저장 데이터를 유지합니다. 자동 수집 회차는 72시간 동안 갱신되지 않으면 조회와 추천에서 제외됩니다.
 
 ### MovieGlu 영화 상영시간 조회
+
+홈의 메가박스 박스오피스와 영화·공연 화면의 KOFA 상영 시간표는 MovieGlu 키 없이 표시됩니다.
 
 MovieGlu에서 한국 극장 데이터 조회 권한과 사용할 극장 ID를 확인합니다. `.env`에 `BBATDAERI_MOVIEGLU_CLIENT`, `BBATDAERI_MOVIEGLU_API_KEY`, `BBATDAERI_MOVIEGLU_AUTHORIZATION`(제공받은 `Basic …` 전체 값), `BBATDAERI_MOVIEGLU_TERRITORY`(기본 `KR`)를 설정합니다. `BBATDAERI_MOVIEGLU_CINEMAS`에는 극장 ID를 쉼표로 구분해 최대 5곳 입력합니다. 지역 필터에서 조회하려면 각 ID 뒤에 `:SEOUL_SEONGDONG`처럼 프로젝트에서 사용하는 실제 지역 코드를 붙입니다. [MovieGlu 시작 가이드](https://developer.movieglu.com/v2/api-index/quick-start-guide/)
 

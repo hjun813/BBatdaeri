@@ -547,10 +547,10 @@ function exit(remove) {
             <span>{{ modes[s.commute.transport ?? "WALK"] }}</span>
           </p>
           <p v-else class="note">
-            아직 출퇴근 동선이 등록되지 않았어요. 회사·집 근처 역을 설정해 보세요.
+            아직 출퇴근 동선이 등록되지 않았어요. 회사·집 근처 장소를 설정해 보세요.
           </p>
         </div>
-        <RouterLink class="btn-neutral settings-edit-btn" :to="s.commute?.isPlace ? '/place-commute' : '/commute'">
+        <RouterLink class="btn-neutral settings-edit-btn" to="/place-commute">
           {{ s.commute ? "수정" : "설정" }}
         </RouterLink>
       </div>

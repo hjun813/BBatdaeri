@@ -664,7 +664,7 @@ function create() {
       <div class="mt-panel-header">
         <!-- 상단 지역/동선 타이틀 (Mindtrip 'Seoul ⌄' 스타일) -->
         <div class="mt-location-row">
-          <RouterLink :to="commute?.isPlace ? '/place-commute' : '/commute'" class="mt-location-title">
+          <RouterLink to="/place-commute" class="mt-location-title">
             <template v-if="commute">
               <span
                 class="line-dot"

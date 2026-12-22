@@ -1,5 +1,5 @@
 <script setup>
-import BookingLinks from "./BookingLinks.vue";
+import EventListCard from "./EventListCard.vue";
 import MovieGuide from "./MovieGuide.vue";
 import { ref, onMounted } from "vue";
 import { useApp, useAction, seoulDate, clock } from "./store";
@@ -83,25 +83,15 @@ onMounted(() => run(loadSessions));
     <p v-else-if="!items.length && kind !== 'MOVIE'" class="card list-item">
       해당 날짜에 확인된 회차가 없습니다.
     </p>
-    <article
+    <EventListCard
       v-for="item in items"
       :key="item.session.sessionId"
-      class="card list-item explore-session-card"
+      :title="`${clock(item.session.startsAt)} · ${item.title}`"
+      :poster-url="item.posterUrl"
+      :session="item.session"
     >
-      <img
-        v-if="item.posterUrl"
-        :src="item.posterUrl"
-        :alt="item.title"
-        class="explore-session-poster"
-        loading="lazy"
-        referrerpolicy="no-referrer"
-      />
-      <div class="explore-session-body">
-        <h2>{{ clock(item.session.startsAt) }} · {{ item.title }}</h2>
-        <p>{{ item.venueName }} · {{ clock(item.session.endsAt) }} 종료</p>
-        <BookingLinks :session="item.session" trigger-class="text-btn" />
-      </div>
-    </article>
+      {{ item.venueName }} · {{ clock(item.session.endsAt) }} 종료
+    </EventListCard>
     <MovieGuide v-if="kind === 'MOVIE'" :date="selectedDate" @select="selectMovieDate" />
   </div>
 </template>

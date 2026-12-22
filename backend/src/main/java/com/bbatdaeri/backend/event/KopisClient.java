@@ -107,7 +107,17 @@ class KopisClient {
     }
 
     private IllegalStateException failedRequest(String path, int status) {
-        return new IllegalStateException("KOPIS 요청에 실패했습니다. " + path + " HTTP " + status);
+        String message = "KOPIS 요청에 실패했습니다. " + path + " HTTP " + status;
+        if (!path.equals("/pblprfr") && (status == 400 || status == 404)) {
+            return new ItemUnavailable(message);
+        }
+        return new IllegalStateException(message);
+    }
+
+    static final class ItemUnavailable extends IllegalStateException {
+        ItemUnavailable(String message) {
+            super(message);
+        }
     }
 
     private void pauseBeforeRetry() {

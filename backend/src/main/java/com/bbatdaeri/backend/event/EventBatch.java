@@ -12,13 +12,15 @@ import java.nio.file.Path;
 public class EventBatch {
     private static final Logger log = LoggerFactory.getLogger(EventBatch.class);
     private final BatchLock lock;
+    private final KopisClient kopisClient;
     private final KopisImport kopis;
     private final EventImport events;
     private final String curatedPath;
 
-    EventBatch(BatchLock lock, KopisImport kopis, EventImport events,
+    EventBatch(BatchLock lock, KopisClient kopisClient, KopisImport kopis, EventImport events,
                @Value("${bbatdaeri.events.curated-file}") String curatedPath) {
         this.lock = lock;
+        this.kopisClient = kopisClient;
         this.kopis = kopis;
         this.events = events;
         this.curatedPath = curatedPath;
@@ -26,6 +28,12 @@ public class EventBatch {
 
     public void kopis() {
         lock.run("kopis", () -> log.info("KOPIS 회차 수집 완료. {}건 처리.", kopis.run()));
+    }
+
+    public void kopisIfConfigured() {
+        if (kopisClient.configured()) {
+            kopis();
+        }
     }
 
     public void curated() {

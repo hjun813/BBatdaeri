@@ -5,7 +5,6 @@ import { useRoute } from "vue-router";
 import BbatteryAgentWidget from "./BbatteryAgentWidget.vue";
 import {
   ArrowLeftRight,
-  MapPin,
   Bell,
   Home,
   Sparkles,
@@ -63,7 +62,7 @@ watch(
   { immediate: true },
 );
 
-const activePath = computed(() => s.commute?.isPlace ? "/place-commute" : "/commute");
+const commutePath = "/place-commute";
 const commuteBadge = computed(() => {
   const work = s.commute?.workStation?.name;
   const home = s.commute?.homeStation?.name;
@@ -77,8 +76,7 @@ const nav = [
   { path: "/chat", label: "AI 채팅", mobileLabel: "AI 채팅", icon: Sparkles },
   { path: "/records", label: "월간 충전 기록", mobileLabel: "충전 기록", icon: CalendarDays },
   { path: "/explore", label: "영화·공연", mobileLabel: "영화·공연", icon: Clapperboard },
-  { path: "/commute", label: "출퇴근 동선", mobileLabel: "동선", icon: ArrowLeftRight },
-  { path: "/place-commute", label: "출퇴근 동선 · 장소", mobileLabel: "장소 동선", icon: MapPin },
+  { path: commutePath, label: "출퇴근 동선", mobileLabel: "출퇴근 동선", icon: ArrowLeftRight },
 ];
 </script>
 
@@ -138,8 +136,9 @@ const nav = [
           <component :is="item.icon" :size="19" :stroke-width="1.8" class="rail-icon" />
           <span v-if="!collapsed" class="rail-label">{{ item.label }}</span>
           <span
-            v-if="!collapsed && item.path === activePath && commuteBadge"
+            v-if="!collapsed && item.path === commutePath && commuteBadge"
             class="rail-mini-badge"
+            :title="commuteBadge"
           >
             {{ commuteBadge }}
           </span>
@@ -185,7 +184,7 @@ const nav = [
         />
       </RouterLink>
       <div class="mobile-top-actions">
-        <RouterLink v-if="commuteBadge" :to="activePath" class="mobile-route-chip">
+        <RouterLink v-if="commuteBadge" :to="commutePath" class="mobile-route-chip">
           {{ commuteBadge }}
         </RouterLink>
         <RouterLink class="profile" :to="s.user ? '/account' : '/login'">
@@ -217,7 +216,7 @@ const nav = [
   <!-- 모바일 하단 탭바 -->
   <nav class="mobile-nav" aria-label="모바일 메뉴">
     <RouterLink
-      v-for="item in [...nav.slice(0, 3), ...nav.filter(item => item.path === '/place-commute')]"
+      v-for="item in [...nav.slice(0, 3), ...nav.filter(item => item.path === commutePath)]"
       :key="item.path"
       :to="item.path"
       :class="{ active: route.path === item.path }"
