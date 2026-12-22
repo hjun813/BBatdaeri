@@ -17,6 +17,6 @@ public final class PlanRows {
                           String recommendationReason, String eventSessionId, String imageUrl) {}
     public record ConfirmationRow(String planId, LocalDateTime confirmedAt, LocalDateTime completedAt) {}
     public record FeedbackRow(int satisfaction, String comment, LocalDateTime submittedAt) {}
-    public record Candidate(String placeId, String name, String category, double latitude, double longitude, int stayMinutes, String sourceType, String foodType) {}
+    public record Candidate(String placeId, String name, String category, double latitude, double longitude, int stayMinutes, String sourceType, String foodType, String imageUrl) {}
     public record IdempotencyRow(String fingerprint, String responseJson) {}
 }

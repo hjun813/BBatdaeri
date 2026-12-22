@@ -25,7 +25,7 @@ const text = ref("");
 const threadEl = ref(null);
 
 const hidden = computed(
-  () => route.path === "/chat" || route.path === "/login",
+  () => route.path === "/" || route.path === "/chat" || route.path === "/login",
 );
 const isMapPage = computed(() => route.path === "/");
 

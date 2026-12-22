@@ -148,22 +148,33 @@ export function resolveTrip(commute, source) {
 }
 
 export function afterWorkInput(route, options, battery, transport) {
-  const preferredCategories =
-    options.category === "MIX"
-      ? []
-      : options.category === "PERFORMANCE"
-        ? ["RESTAURANT", "PERFORMANCE"]
-        : options.category === "MOVIE"
-          ? ["RESTAURANT", "MOVIE"]
-          : [options.category];
+  const isTwoHourMulti = options.extraBudgetMinutes === 120;
+  let preferredCategories;
+  if (isTwoHourMulti) {
+    preferredCategories =
+      options.category === "OUTDOOR"
+        ? ["RESTAURANT", "OUTDOOR"]
+        : ["RESTAURANT", "CAFE"];
+  } else {
+    preferredCategories =
+      options.category === "MIX"
+        ? []
+        : options.category === "PERFORMANCE"
+          ? ["RESTAURANT", "PERFORMANCE"]
+          : options.category === "MOVIE"
+            ? ["RESTAURANT", "MOVIE"]
+            : [options.category];
+  }
   return {
     contextType: "AFTER_WORK",
     fatigueLevel: fatigueForBattery(battery),
     ...route,
     transport,
-    ...(options.extraBudgetMinutes == null
-      ? { availableMinutes: options.availableMin }
-      : { extraBudgetMinutes: options.extraBudgetMinutes }),
+    ...(isTwoHourMulti
+      ? { availableMinutes: 180, maxStops: 2 }
+      : options.extraBudgetMinutes == null
+        ? { availableMinutes: options.availableMin }
+        : { extraBudgetMinutes: options.extraBudgetMinutes }),
     visitAt: options.time ? options.time + ":00+09:00" : null,
     preferredCategories,
   };

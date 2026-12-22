@@ -7,9 +7,9 @@ import {
   ArrowLeftRight,
   Bell,
   Home,
+  Compass,
   Sparkles,
   CalendarDays,
-  Clapperboard,
   CheckCircle2,
   User,
   ChevronLeft,
@@ -72,10 +72,10 @@ const commuteBadge = computed(() => {
 });
 
 const nav = [
-  { path: "/", label: "홈 · 탐색", mobileLabel: "탐색", icon: Home },
+  { path: "/", label: "홈", mobileLabel: "홈", icon: Home },
+  { path: "/explore", label: "탐색", mobileLabel: "탐색", icon: Compass },
   { path: "/chat", label: "AI 채팅", mobileLabel: "AI 채팅", icon: Sparkles },
   { path: "/records", label: "월간 충전 기록", mobileLabel: "충전 기록", icon: CalendarDays },
-  { path: "/explore", label: "영화·공연", mobileLabel: "영화·공연", icon: Clapperboard },
   { path: commutePath, label: "출퇴근 동선", mobileLabel: "출퇴근 동선", icon: ArrowLeftRight },
 ];
 </script>
@@ -202,6 +202,7 @@ const nav = [
         :class="{
           'is-fullbleed-main': isFullBleed,
           'is-workspace': route.path === '/chat',
+          'is-explore': route.path === '/explore',
         }"
       >
         <RouterView v-slot="{ Component }">

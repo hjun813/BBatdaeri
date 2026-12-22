@@ -4,11 +4,8 @@ import { useRouter } from "vue-router";
 import {
   useApp,
   useAction,
-  batteries,
   batteryTone,
-  modes,
   clock,
-  seoulDate,
   shortStation,
   formatDuration,
   lineColor,
@@ -17,74 +14,47 @@ import {
   courseLink,
 } from "./store";
 import Options from "./Options.vue";
-import MovieGuide from "./MovieGuide.vue";
-import TossEmoji from "./TossEmoji.vue";
 import ChargingLoader from "./ChargingLoader.vue";
 import ExploreMap from "./ExploreMap.vue";
+import BbatteryPlayground from "./BbatteryPlayground.vue";
 import {
-  Search,
-  SlidersHorizontal,
   ChevronDown,
   ArrowRight,
   ArrowUpRight,
-  Sparkles,
-  RefreshCw,
+  SlidersHorizontal,
   MapPin,
-  Plus,
-  X,
   Clock,
   Map as MapIcon,
   List as ListIcon,
   TrainFront,
   Car,
   Footprints,
+  Coffee,
+  Utensils,
+  Zap,
+  AlertTriangle,
+  RefreshCw,
+  Compass,
 } from "lucide-vue-next";
 
-const s = useApp(),
-  router = useRouter(),
-  { busy, error, run } = useAction();
+const s = useApp();
+const router = useRouter();
+const { busy, error, run } = useAction();
 
-// Commute & After-work recommender state
+// Commute & after-work recommendation state
 const options = ref({ category: "CAFE", extraBudgetMinutes: 30, time: "" });
-const fullCourseOptions = ref({ category: "MIX", availableMin: 180 });
-const filterOpen = ref(false),
-  source = ref("current"),
-  commute = ref(null),
-  selectedTransport = ref("TRANSIT"),
-  corridorOnly = ref(true),
-  result = ref(null),
-  activePlanIndex = ref(0);
-
-const transportModes = [
-  { key: "TRANSIT", label: "대중교통", icon: TrainFront },
-  { key: "WALK", label: "도보", icon: Footprints },
-  { key: "CAR", label: "자차", icon: Car },
-];
+const filterOpen = ref(false);
+const source = ref("current");
+const commute = ref(null);
+const selectedTransport = ref("TRANSIT");
+const result = ref(null);
+const activePlanIndex = ref(0);
 const resultSource = ref("current");
 const resultOrigin = ref(null);
 const resultHome = ref(null);
-const resultBattery = ref(s.battery);
-const showAlternatives = ref(false);
-const recoveryChoices = ref(null);
-const recommendationResults = ref(null);
 const recommending = ref(false);
-
-// Explore Places & Map sync state
-const places = ref([]);
-const placesLoading = ref(false);
-const searchQuery = ref("");
-const activeTab = ref("ALL");
-const hoveredPlaceId = ref(null);
-const selectedPlace = ref(null);
+const recommendationResults = ref(null);
 const mobileView = ref("list"); // 'list' | 'map'
-
-// Today's Events
-const events = ref([]);
-const brokenPosters = ref({});
-
-function markPosterBroken(key) {
-  brokenPosters.value = { ...brokenPosters.value, [key]: true };
-}
 
 // Smooth battery percentage count-up/down
 const displayBattery = ref(s.battery);
@@ -97,109 +67,74 @@ watch(
       ? displayBattery.value
       : prev ?? target;
     const startTime = performance.now();
-    const duration = 380;
+    const duration = 340;
     const step = (now) => {
       const progress = Math.min(1, (now - startTime) / duration);
       const eased = 1 - Math.pow(1 - progress, 3);
-      displayBattery.value = Math.round(
-        startVal + (target - startVal) * eased,
-      );
+      displayBattery.value = Math.round(startVal + (target - startVal) * eased);
       if (progress < 1) rafId = requestAnimationFrame(step);
     };
     rafId = requestAnimationFrame(step);
   },
 );
-onBeforeUnmount(() => cancelAnimationFrame(rafId));
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(rafId);
+});
 
 const tone = computed(() => batteryTone(s.battery));
-const resultTone = computed(() => batteryTone(resultBattery.value));
 const hasCustomOptions = computed(() => !!options.value.time);
 
-const picks = computed(() => result.value?.options ?? []);
+const picks = computed(() => (result.value?.options ?? []).slice(0, 3));
 const activePlan = computed(() => picks.value[activePlanIndex.value] ?? null);
-const shortBreakResult = computed(() => result.value?.conditions.extraBudgetMinutes != null);
-const collapsedPicks = computed(() => shortBreakResult.value && resultTone.value.key === "low" && picks.value.length > 1);
-const visiblePicks = computed(() => collapsedPicks.value && !showAlternatives.value ? picks.value.slice(0, 1) : picks.value);
-const nextBudget = computed(() => result.value?.conditions.extraBudgetMinutes < 90
-  ? result.value.conditions.extraBudgetMinutes + 30 : null);
-const directHomeLink = computed(() => resultHome.value
-  ? `https://map.kakao.com/link/to/${encodeURIComponent("집")},${resultHome.value.latitude},${resultHome.value.longitude}`
-  : null);
+const shortBreakResult = computed(
+  () => result.value?.conditions?.extraBudgetMinutes != null,
+);
+const nextBudget = computed(() => {
+  const cur = result.value?.conditions?.extraBudgetMinutes;
+  if (cur === 30) return 60;
+  if (cur === 60) return 90;
+  if (cur === 90) return 120;
+  return null;
+});
+const directHomeLink = computed(() =>
+  resultHome.value
+    ? `https://map.kakao.com/link/to/${encodeURIComponent("집")},${resultHome.value.latitude},${resultHome.value.longitude}`
+    : null,
+);
 
-const batteryEmojis = { high: "⚡", mid: "🌤️", low: "🪫" };
+const userTitle = computed(() =>
+  s.user?.nickname ? `${s.user.nickname}님` : "대리님",
+);
 
-const exploreTabs = [
-  { key: "ALL", label: "추천" },
-  { key: "FOOD", label: "식사·카페" },
-  { key: "CULTURE", label: "문화·전시" },
-  { key: "SHOPPING", label: "쇼핑·몰링" },
-  { key: "OUTDOOR", label: "야외·산책" },
-  { key: "EVENTS", label: "영화·공연" },
+const restStyles = [
+  { key: "CAFE", label: "조용히 앉기", icon: Coffee },
+  { key: "OUTDOOR", label: "잠깐 걷기", icon: Footprints },
+  { key: "RESTAURANT", label: "든든하게 먹기", icon: Utensils },
 ];
 
-const areaLabels = {
-  KR_11680: "강남",
-  KR_11200: "성수·성동",
-  KR_11110: "종로",
-  KR_11140: "명동·을지로",
-  KR_11440: "마포·홍대",
-  KR_11710: "송파·잠실",
-  KR_11170: "용산·이태원",
-  KR_11350: "노원·중계",
-  KR_11650: "서초·교대",
-  KR_11560: "여의도·영등포",
-  SEOUL_GANGNAM: "강남",
-  SEOUL_SEONGDONG: "성수·성동",
-  SEOUL_JONGNO: "종로",
-  SEOUL_MAPO: "마포·홍대",
-  SEOUL_SONGPA: "송파·잠실",
-  SEOUL_YONGSAN: "용산",
-  SEOUL_NOWON: "노원",
-  SEOUL_SEOCHO: "서초",
-};
+const extraDurations = [
+  { value: 30, label: "+30분", bolt: true },
+  { value: 60, label: "+60분", bolt: false },
+  { value: 90, label: "+90분", bolt: false },
+  { value: 120, label: "+2시간", bolt: false, multi: true },
+];
 
-const categoryLabels = {
-  RESTAURANT: "식사·저녁",
-  FOOD: "식사·카페",
-  CAFE: "카페",
-  CULTURE: "문화·전시",
-  OUTDOOR: "야외·산책",
-  ATTRACTION: "볼거리",
-  SHOPPING: "쇼핑·몰링",
-  PERFORMANCE: "공연",
-  MOVIE: "영화",
-};
+const transportModes = [
+  { key: "TRANSIT", label: "대중교통", icon: TrainFront },
+  { key: "WALK", label: "도보", icon: Footprints },
+  { key: "CAR", label: "자차", icon: Car },
+];
 
-const transportShort = { WALK: "도보", TRANSIT: "이동", CAR: "차량" };
+const transportLabel = computed(
+  () => transportModes.find((m) => m.key === selectedTransport.value)?.label || "대중교통",
+);
 
-const brokenPlaces = ref({});
-
-function markPlaceImageBroken(id) {
-  brokenPlaces.value = { ...brokenPlaces.value, [id]: true };
-}
-
-function placeImage(place) {
-  if (place.imageUrl && !brokenPlaces.value[place.placeId]) {
-    return place.imageUrl;
-  }
-  const cat = place.foodType || place.category;
-  if (cat === "CAFE") return "/images/cafe.webp";
-  if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
-  if (cat === "OUTDOOR") return "/images/outdoor.webp";
-  if (place.name?.includes("서점") || place.name?.includes("북"))
-    return "/images/bookshop.webp";
-  return "/images/culture.webp";
-}
-
-function areaName(code) {
-  if (!code) return "서울";
-  return areaLabels[code] || code.replace(/^SEOUL_/, "서울 ");
-}
-
-function shortLine(lineName) {
-  if (!lineName) return "";
-  return lineName.replace(/^수도권\s*/, "").replace(/^서울\s*/, "");
-}
+const batteryStatusBadge = computed(() => {
+  if (s.battery < 40) return { text: "방전", warn: true, tone: "low" };
+  if (s.battery < 80) return { text: "보통", warn: false, tone: "mid" };
+  return { text: "여유", warn: false, tone: "high" };
+});
 
 function stationLabel(name) {
   if (commute.value?.isPlace) return name;
@@ -208,33 +143,52 @@ function stationLabel(name) {
   return clean.endsWith("역") ? clean : clean + "역";
 }
 
-function courseTitle(plan) {
-  const names = (plan.steps ?? []).map((st) => st.name).filter(Boolean);
-  if (names.length === 1) return names[0];
-  if (names.length > 1) return names.join(" · ");
-  return (plan.summary || "추천 퇴근 코스").replace(/^\d+\.\s*/, "");
+const brokenStepImages = ref({});
+
+function markStepImageBroken(plan) {
+  const key = plan?.steps?.[0]?.placeId || plan?.planId;
+  if (!key) return;
+  brokenStepImages.value = { ...brokenStepImages.value, [key]: true };
 }
 
-function courseEventTag(plan) {
-  const step = (plan.steps ?? []).find((st) => st.eventSession);
-  if (!step) return null;
-  const kind = step.eventSession.kind === "MOVIE" ? "영화" : "공연";
-  return `${kind} ${clock(step.eventSession.startsAt)}`;
+function stepImage(plan) {
+  const first = plan?.steps?.[0];
+  const key = first?.placeId || plan?.planId;
+  if (first?.imageUrl && !brokenStepImages.value[key]) return first.imageUrl;
+  const cat = first?.category || options.value.category;
+  if (cat === "CAFE") return "/images/cafe.webp";
+  if (cat === "FOOD" || cat === "RESTAURANT") return "/images/food.webp";
+  if (cat === "OUTDOOR") return "/images/outdoor.webp";
+  return "/images/culture.webp";
+}
+
+function courseTitle(plan) {
+  const names = (plan?.steps ?? []).map((st) => st.name).filter(Boolean);
+  if (names.length === 1) return names[0];
+  if (names.length > 1) return names.join(" → ");
+  return (plan?.summary || "추천 퇴근 코스").replace(/^\d+\.\s*/, "");
 }
 
 function courseReason(plan) {
-  const eventStep = (plan.steps ?? []).find((st) => st.eventSession && st.recommendationReason);
-  if (eventStep) return eventStep.recommendationReason;
-  const first = plan.steps?.[0];
+  const first = plan?.steps?.[0];
   if (first?.recommendationReason) return first.recommendationReason;
-  return "퇴근길 동선에 맞춰 추천한 맞춤 충전 코스예요";
+  return "퇴근 동선 위에서 부담 없이 들르기 좋은 충전 스팟이에요";
 }
 
-const originDisplayName = computed(() =>
-  resultOrigin.value?.stationName
-    ? stationLabel(resultOrigin.value.stationName)
-    : "현재 위치",
-);
+const categoryShort = {
+  CAFE: "카페",
+  RESTAURANT: "식사",
+  FOOD: "식사·카페",
+  OUTDOOR: "산책",
+  CULTURE: "전시",
+  MOVIE: "영화",
+  PERFORMANCE: "공연",
+};
+
+function stepCategoryLabel(plan) {
+  const cat = plan?.steps?.[0]?.category || options.value.category;
+  return categoryShort[cat] || "충전";
+}
 
 const loadingSteps = computed(() => {
   const routeText =
@@ -242,248 +196,27 @@ const loadingSteps = computed(() => {
       ? `${shortStation(commute.value.workStation.name)} → ${shortStation(commute.value.homeStation.name)}`
       : "오늘의";
   const batteryStep =
-    s.battery < 40
-      ? `배터리 ${s.battery}%시라니… 역세권 위주로 추리는 중입니다`
-      : s.battery >= 75
-        ? `배터리 ${s.battery}%시라니! 여유 있게 즐길 만한 곳까지 추리는 중입니다`
-        : `배터리 ${s.battery}%에 맞춰 부담 없는 역세권 스팟을 추리는 중입니다`;
+    options.value.extraBudgetMinutes === 120
+      ? "최대 2곳 조합 퇴근 코스를 3가지로 추리는 중입니다"
+      : s.battery < 40
+        ? `배터리 ${s.battery}%시라니… 역세권 최소 동선으로 추리는 중입니다`
+        : s.battery >= 75
+          ? `배터리 ${s.battery}%! 여유 있게 즐길 만한 곳을 고르는 중입니다`
+          : `배터리 ${s.battery}%에 맞춰 부담 없는 스팟을 찾고 있습니다`;
   return [
-    `${routeText} 퇴근길, 제가 먼저 지도 펼쳐보고 있습니다`,
+    `${routeText} 퇴근길 지도를 펼치는 중입니다`,
     batteryStep,
     "집에 도착할 시각까지 계산하고 있어요",
   ];
 });
 
-function distanceKm(lat1, lng1, lat2, lng2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function pointToSegmentKm(pLat, pLng, aLat, aLng, bLat, bLng) {
-  const cosLat = Math.cos(((aLat + bLat) / 2) * (Math.PI / 180));
-  const px = pLng * cosLat;
-  const py = pLat;
-  const ax = aLng * cosLat;
-  const ay = aLat;
-  const bx = bLng * cosLat;
-  const by = bLat;
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lenSq = dx * dx + dy * dy;
-  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
-  const projLat = ay + t * dy;
-  const projLng = (ax + t * dx) / (cosLat || 1);
-  return distanceKm(pLat, pLng, projLat, projLng);
-}
-
-const filteredPlaces = computed(() => {
-  const raw = searchQuery.value.trim().toLowerCase();
-  const q = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
-  const isAreaSearch =
-    q && Object.keys(areaByKeyword).some((k) => q.includes(k));
-  const work = commute.value?.workStation;
-  const home = commute.value?.homeStation;
-  const maxCorridorKm = selectedTransport.value === "WALK" ? 2.2 : 3.2;
-
-  return places.value.filter((p) => {
-    const matchTab =
-      activeTab.value === "ALL" ||
-      activeTab.value === "EVENTS" ||
-      p.category === activeTab.value ||
-      p.foodType === activeTab.value;
-    const matchQuery =
-      !q ||
-      isAreaSearch ||
-      p.name.toLowerCase().includes(q) ||
-      areaName(p.areaCode).toLowerCase().includes(q);
-    if (!matchTab || !matchQuery) return false;
-    if (corridorOnly.value && !q && work && home) {
-      const d = pointToSegmentKm(
-        Number(p.latitude),
-        Number(p.longitude),
-        work.latitude,
-        work.longitude,
-        home.latitude,
-        home.longitude,
-      );
-      return d <= maxCorridorKm;
-    }
-    return true;
-  });
-});
-
-const shelves = computed(() => {
-  if (activeTab.value === "EVENTS") return [];
-  if (activeTab.value !== "ALL" || searchQuery.value.trim()) {
-    return [
-      {
-        key: "filtered",
-        title: searchQuery.value.trim()
-          ? `'${searchQuery.value.trim()}' 검색 결과`
-          : exploreTabs.find((t) => t.key === activeTab.value)?.label || "추천 장소",
-        items: filteredPlaces.value,
-      },
-    ];
-  }
-  const byFood = filteredPlaces.value.filter(
-    (p) => p.category === "FOOD" || p.foodType === "RESTAURANT" || p.foodType === "CAFE",
-  );
-  const byCulture = filteredPlaces.value.filter((p) => p.category === "CULTURE");
-  const byShopping = filteredPlaces.value.filter((p) => p.category === "SHOPPING");
-  const byOutdoor = filteredPlaces.value.filter((p) => p.category === "OUTDOOR");
-  const groups = [];
-  if (byFood.length) groups.push({ key: "food", title: "퇴근 후 식사 · 카페", items: byFood });
-  if (byCulture.length)
-    groups.push({ key: "culture", title: "가볍게 들르는 문화 · 전시", items: byCulture });
-  if (byShopping.length)
-    groups.push({ key: "shopping", title: "퇴근 후 쇼핑 · 몰링", items: byShopping });
-  if (byOutdoor.length)
-    groups.push({ key: "outdoor", title: "바람 쐬기 좋은 산책 스팟", items: byOutdoor });
-  if (!groups.length && filteredPlaces.value.length) {
-    groups.push({ key: "all", title: "서울 충전 스팟", items: filteredPlaces.value });
-  }
-  return groups;
-});
-
-const groupedEvents = computed(() => {
-  const map = new Map();
-  for (const item of events.value) {
-    const key = `${item.title}__${item.venueName}`;
-    if (!map.has(key)) {
-      map.set(key, {
-        key,
-        title: item.title,
-        venueName: item.venueName,
-        posterUrl: item.posterUrl || null,
-        kind: item.session?.kind || "MOVIE",
-        posterUrl: item.posterUrl,
-        sessions: [],
-      });
-    } else if (!map.get(key).posterUrl && item.posterUrl) {
-      map.get(key).posterUrl = item.posterUrl;
-    }
-    map.get(key).sessions.push(item.session);
-  }
-  return Array.from(map.values())
-    .map((group) => ({
-      ...group,
-      times: [...group.sessions]
-        .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))
-        .slice(0, 3),
-    }))
-    .slice(0, 6);
-});
-
-const areaByKeyword = {
-  강남: "KR_11680",
-  역삼: "KR_11680",
-  삼성: "KR_11680",
-  선릉: "KR_11680",
-  성수: "KR_11200",
-  성동: "KR_11200",
-  왕십리: "KR_11200",
-  종로: "KR_11110",
-  광화문: "KR_11110",
-  혜화: "KR_11110",
-  대학로: "KR_11110",
-  명동: "KR_11140",
-  을지로: "KR_11140",
-  홍대: "KR_11440",
-  마포: "KR_11440",
-  합정: "KR_11440",
-  잠실: "KR_11710",
-  송파: "KR_11710",
-  용산: "KR_11170",
-  이태원: "KR_11170",
-  노원: "KR_11350",
-  중계: "KR_11350",
-  서초: "KR_11650",
-  교대: "KR_11650",
-  여의도: "KR_11560",
-  영등포: "KR_11560",
-};
-
-let searchTimer;
-async function loadPlaces(keyword = "") {
-  placesLoading.value = true;
-  try {
-    const raw = keyword.trim();
-    const clean = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
-    if (clean) {
-      const params = new URLSearchParams({ limit: "60" });
-      const matchedArea = Object.entries(areaByKeyword).find(([k]) =>
-        clean.includes(k),
-      );
-      if (matchedArea) {
-        params.set("areaCode", matchedArea[1]);
-      } else {
-        params.set("query", clean);
-      }
-      const data = await s.api("/places?" + params.toString());
-      places.value = Array.isArray(data) ? data : [];
-    } else {
-      // Fetch balanced buckets per category so newly imported categories never crowd out restaurants/cafes
-      const workName = commute.value?.workStation?.name || "";
-      const workArea = Object.entries(areaByKeyword).find(([k]) => workName.includes(k))?.[1];
-      const queries = [
-        "/places?category=FOOD&query=KR_11&limit=40",
-        "/places?category=CULTURE&query=KR_11&limit=30",
-        "/places?category=SHOPPING&query=KR_11&limit=30",
-        "/places?category=OUTDOOR&query=KR_11&limit=20",
-      ];
-      if (workArea) {
-        queries.unshift(`/places?category=FOOD&areaCode=${workArea}&limit=24`);
-      }
-      const settled = await Promise.allSettled(queries.map((url) => s.api(url)));
-      const dedup = new Map();
-      for (const res of settled) {
-        if (res.status === "fulfilled" && Array.isArray(res.value)) {
-          for (const item of res.value) {
-            if (!dedup.has(item.placeId)) dedup.set(item.placeId, item);
-          }
-        }
-      }
-      places.value = Array.from(dedup.values());
-    }
-  } catch {
-    places.value = [];
-  } finally {
-    placesLoading.value = false;
-  }
-}
-
-watch(searchQuery, (val) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => loadPlaces(val), 260);
-});
-
-async function loadEvents() {
-  if (!s.user) return;
-  try {
-    const data = await s.api(
-      "/event-sessions?" + new URLSearchParams({ date: seoulDate() }),
-    );
-    events.value = Array.isArray(data) ? data : [];
-  } catch {
-    events.value = [];
-  }
-}
-
 onMounted(() => {
-  loadPlaces();
   if (s.user) {
     run(async () => {
       commute.value = await s.loadCommute();
       if (commute.value?.workStation) source.value = "commute";
       if (commute.value?.transport) selectedTransport.value = commute.value.transport;
-      if (!searchQuery.value.trim()) loadPlaces();
     });
-    loadEvents();
   }
 });
 
@@ -491,40 +224,27 @@ watch(
   () => s.user?.userId,
   (uid) => {
     if (uid) {
-      s.loadCommute().then((c) => {
-        commute.value = c;
-        if (c?.workStation) source.value = "commute";
-        if (c?.transport) selectedTransport.value = c.transport;
-      }).catch(() => {});
-      loadEvents();
+      s.loadCommute()
+        .then((c) => {
+          commute.value = c;
+          if (c?.workStation) source.value = "commute";
+          if (c?.transport) selectedTransport.value = c.transport;
+        })
+        .catch(() => {});
     }
   },
 );
 
-function selectPlace(place) {
-  selectedPlace.value = place;
-}
-
-function sendPlaceToChat(place) {
-  router.push({
-    path: "/chat",
-    query: {
-      text: `${place.name} 포함해서 ${areaName(place.areaCode)} 근처 충전 코스 짜줘`,
-    },
-  });
-}
-
-function create(fullCourse = false) {
+function create() {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
     recommending.value = true;
-    selectedPlace.value = null;
     try {
-      if (!fullCourse && !commute.value?.homeStation) {
+      if (!commute.value?.homeStation) {
         throw Error("귀가 시간을 계산할 수 있도록 집 근처 역이나 장소를 먼저 저장해 주세요.");
       }
       const departureSource = source.value;
-      const chosenOptions = fullCourse ? { ...fullCourseOptions.value, time: options.value.time } : { ...options.value };
+      const chosenOptions = { ...options.value };
       const chosenTransport = selectedTransport.value;
       const stationName =
         departureSource === "commute" ? commute.value?.workStation.name : null;
@@ -541,17 +261,12 @@ function create(fullCourse = false) {
       }
       const trip = { origin, returnTo };
       const chosenBattery = s.battery;
-      const minCraftDelay = new Promise((resolve) => setTimeout(resolve, 1650));
+      const minCraftDelay = new Promise((resolve) => setTimeout(resolve, 1100));
       const [recommendation] = await Promise.all([
         s.api(
           "/plan-requests?optionCount=3",
           "POST",
-          afterWorkInput(
-            trip,
-            chosenOptions,
-            chosenBattery,
-            chosenTransport,
-          ),
+          afterWorkInput(trip, chosenOptions, chosenBattery, chosenTransport),
         ),
         minCraftDelay,
       ]);
@@ -559,646 +274,379 @@ function create(fullCourse = false) {
       resultSource.value = departureSource;
       resultOrigin.value = { ...origin, accuracy, stationName };
       resultHome.value = returnTo;
-      resultBattery.value = chosenBattery;
       activePlanIndex.value = 0;
-      showAlternatives.value = false;
       result.value = recommendation;
     } finally {
       recommending.value = false;
     }
     await nextTick();
-    recommendationResults.value?.scrollIntoView({ block: "nearest" });
+    recommendationResults.value?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   });
 }
 
 function retryWithMoreTime() {
-  const conditions = result.value.conditions;
+  if (!nextBudget.value) return;
   options.value = {
-    category: conditions.categories[0],
+    ...options.value,
     extraBudgetMinutes: nextBudget.value,
-    time: conditions.visitAt.slice(0, 16),
   };
-  selectedTransport.value = conditions.transport;
-  source.value = resultSource.value;
   create();
-}
-
-function chooseAnotherBreak() {
-  const choice = recoveryChoices.value?.querySelector('[aria-label="쉬는 방식"] button[aria-checked="true"]');
-  choice?.focus();
-}
-
-function toggleAlternatives() {
-  showAlternatives.value = !showAlternatives.value;
-  if (!showAlternatives.value) activePlanIndex.value = 0;
 }
 </script>
 
 <template>
-  <div class="mindtrip-shell" :class="'mobile-' + mobileView">
-    <!-- 우측 풀-블리드 인터랙티브 지도 -->
+  <div class="mindtrip-shell bb-home-shell" :class="'mobile-' + mobileView">
+    <!-- 우측 풀-블리드 퇴근 동선 지도 -->
     <div class="mindtrip-map-layer">
       <ExploreMap
-        :places="filteredPlaces"
-        :hovered-place-id="hoveredPlaceId"
-        :selected-place-id="selectedPlace?.placeId ?? null"
+        :places="[]"
         :commute="commute"
         :transport="selectedTransport"
         :active-plan="activePlan"
         :active-plan-index="activePlanIndex"
-        @select-place="selectPlace"
-        @hover-place="(id) => (hoveredPlaceId = id)"
       />
-
-      <!-- 지도 하단 플로팅 코스 요약 바 -->
-      <Transition name="toast-slide">
-        <div v-if="activePlan && !selectedPlace" class="mt-route-bottom-bar card">
-          <div class="mt-route-bottom-info">
-            <span class="mt-route-bottom-eyebrow">빳대리 퇴근 제안 {{ activePlanIndex + 1 }}안</span>
-            <p class="mt-route-bottom-path">
-              <strong>{{ originDisplayName }}</strong>
-              <template v-for="step in activePlan.steps" :key="step.stepNo">
-                <span> → {{ step.name }}</span>
-              </template>
-              <span v-if="commute?.homeStation">
-                → {{ stationLabel(commute.homeStation.name) }}
-              </span>
-              <i>|</i>
-              <span>약 {{ formatDuration(activePlan.totalMinutes) }}</span>
-            </p>
-            <div class="mt-route-bottom-track">
-              <div class="mt-route-bottom-fill"></div>
-            </div>
-          </div>
-          <RouterLink
-            class="btn-neutral mt-route-bottom-btn"
-            :to="courseLink(result.requestId, activePlan.planId, resultSource)"
-          >
-            <span>상세 · 길안내</span>
-            <ArrowRight :size="14" :stroke-width="2" />
-          </RouterLink>
-        </div>
-      </Transition>
-
-      <!-- 지도 위 선택된 장소 플로팅 프리뷰 카드 -->
-      <Transition name="toast-slide">
-        <div v-if="selectedPlace" class="map-place-popover card">
-          <button
-            type="button"
-            class="map-popover-close"
-            aria-label="닫기"
-            @click="selectedPlace = null"
-          >
-            <X :size="15" :stroke-width="2" />
-          </button>
-          <img
-            :src="placeImage(selectedPlace)"
-            :alt="selectedPlace.name"
-            class="map-popover-thumb"
-            referrerpolicy="no-referrer"
-            @error="markPlaceImageBroken(selectedPlace.placeId)"
-          />
-          <div class="map-popover-body">
-            <span class="map-popover-cat">
-              {{ categoryLabels[selectedPlace.foodType || selectedPlace.category] || "충전 스팟" }}
-              · {{ areaName(selectedPlace.areaCode) }}
-            </span>
-            <h3>{{ selectedPlace.name }}</h3>
-            <p class="map-popover-meta">
-              <Clock :size="12" :stroke-width="2" aria-hidden="true" />
-              <span>예상 체류 약 {{ selectedPlace.expectedStayMin }}분</span>
-            </p>
-            <div class="map-popover-actions">
-              <button
-                type="button"
-                class="primary map-popover-cta"
-                @click="sendPlaceToChat(selectedPlace)"
-              >
-                <Sparkles :size="13" :stroke-width="2" />
-                <span>이 장소로 코스 짜기</span>
-              </button>
-              <a
-                class="outline map-popover-map"
-                target="_blank"
-                rel="noopener"
-                :href="
-                  'https://map.kakao.com/link/to/' +
-                  encodeURIComponent(selectedPlace.name) +
-                  ',' +
-                  selectedPlace.latitude +
-                  ',' +
-                  selectedPlace.longitude
-                "
-              >
-                길찾기 ↗
-              </a>
-            </div>
-          </div>
-        </div>
-      </Transition>
     </div>
 
-    <!-- 좌측 플로팅 화이트 탐색 & 퇴근 추천 패널 -->
-    <section class="mindtrip-panel" aria-label="퇴근길 탐색 및 코스 추천">
-      <div class="mt-panel-header">
-        <!-- 상단 지역/동선 타이틀 (Mindtrip 'Seoul ⌄' 스타일) -->
-        <div class="mt-location-row">
-          <RouterLink to="/place-commute" class="mt-location-title">
+    <!-- 좌측 플로팅 빳대리 퇴근 인터랙션 패널 -->
+    <section class="mindtrip-panel bb-home-panel" aria-label="빳대리 퇴근길 코스 추천">
+      <div class="bb-home-scroll">
+        <!-- 1. 상단 출퇴근 동선 헤더 -->
+        <header class="bb-route-head">
+          <div class="bb-route-head-top">
+            <RouterLink to="/place-commute" class="bb-route-title">
+              <template v-if="commute">
+                <span
+                  class="line-dot"
+                  :style="{ backgroundColor: lineColor(commute.workStation.lineName) }"
+                ></span>
+                <span>{{ commute.isPlace ? commute.workStation.name : shortStation(commute.workStation.name) }}</span>
+                <ArrowRight :size="16" :stroke-width="2.3" class="bb-route-arrow" />
+                <span
+                  class="line-dot"
+                  :style="{ backgroundColor: lineColor(commute.homeStation.lineName) }"
+                ></span>
+                <span>{{ commute.isPlace ? commute.homeStation.name : shortStation(commute.homeStation.name) }}</span>
+              </template>
+              <template v-else>
+                <span>출퇴근 동선 설정하기</span>
+              </template>
+              <ChevronDown :size="18" :stroke-width="2.2" class="bb-route-caret" />
+            </RouterLink>
+
+            <button
+              type="button"
+              class="bb-settings-btn"
+              :class="{ active: filterOpen || hasCustomOptions }"
+              :aria-expanded="filterOpen"
+              aria-label="세부 조건 설정"
+              title="출발 위치 · 이동 수단 · 출발 시각"
+              @click="filterOpen = !filterOpen"
+            >
+              <SlidersHorizontal :size="15" :stroke-width="2" />
+              <span v-if="hasCustomOptions" class="bb-settings-dot" aria-hidden="true"></span>
+            </button>
+          </div>
+          <p class="bb-route-sub">
             <template v-if="commute">
-              <span
-                class="line-dot"
-                :style="{ backgroundColor: lineColor(commute.workStation.lineName) }"
-              ></span>
-              <span>{{ commute.isPlace ? commute.workStation.name : shortStation(commute.workStation.name) }}</span>
-              <ArrowRight :size="16" :stroke-width="2.2" class="mt-loc-arrow" />
-              <span
-                class="line-dot"
-                :style="{ backgroundColor: lineColor(commute.homeStation.lineName) }"
-              ></span>
-              <span>{{ commute.isPlace ? commute.homeStation.name : shortStation(commute.homeStation.name) }}</span>
+              평소 귀가 기준 · {{ transportLabel }}
+              <span v-if="source === 'current'"> · 현재 위치 출발</span>
             </template>
             <template v-else>
-              <span>서울 퇴근길</span>
+              회사·집 동선을 저장하면 퇴근길 우회 시간을 계산해 드려요
             </template>
-            <ChevronDown :size="18" :stroke-width="2.2" class="mt-loc-caret" />
-          </RouterLink>
+          </p>
+        </header>
 
-          <span class="mt-user-greeting">
-            {{ s.user ? s.user.nickname + "님" : "게스트" }}
-          </span>
-        </div>
-
-        <!-- 빳대리 시그니처: 컴팩트 배터리 바(프리셋 + 직접 슬라이더) + 마스코트 + 원클릭 코스 추천 -->
-        <div class="mt-battery-strip">
-          <div class="mt-battery-main">
-            <img
-              class="mt-battery-mascot"
-              :src="
-                s.battery < 40
-                  ? '/images/bb_mascot/bb_zero.png'
-                  : '/images/bb_mascot/bb_basic.png'
-              "
-              alt="빳대리 마스코트"
-              width="58"
-              height="58"
-            />
-            <div class="mt-battery-content">
-              <div class="mt-battery-top">
-                <div class="mt-battery-readout">
-                  <span class="mt-battery-label">퇴근 배터리</span>
-                  <strong :style="{ color: tone.color }">{{ displayBattery }}%</strong>
-                  <span class="mt-battery-badge" :style="{ color: tone.color }">
-                    {{ tone.label }}
-                  </span>
-                </div>
-                <div class="mt-fatigue-pills" role="group" aria-label="피로도 빠른 선택">
+        <!-- 접히는 세부 조건 드로어 -->
+        <div class="condition-accordion" :class="{ open: filterOpen }">
+          <div class="condition-accordion-inner">
+            <div class="bb-advanced-box">
+              <div v-if="commute" class="opt-group">
+                <span class="opt-label">
+                  <MapPin :size="12" :stroke-width="2.1" aria-hidden="true" />
+                  <span>출발 위치</span>
+                </span>
+                <div class="opt-seg-group" role="radiogroup" aria-label="출발 위치">
                   <button
                     type="button"
-                    v-for="[n, label, key] in batteries"
-                    :key="n"
-                    :class="['mt-fatigue-btn', 'is-' + key, { active: tone.key === key }]"
-                    @click="s.battery = n"
+                    role="radio"
+                    class="opt-seg-btn"
+                    :class="{ active: source === 'commute' }"
+                    :aria-checked="source === 'commute'"
+                    @click="source = 'commute'"
                   >
-                    <TossEmoji :symbol="batteryEmojis[key]" :size="14" />
-                    <span>{{ key === "high" ? "가뿐" : key === "mid" ? "지침" : "방전" }}</span>
+                    {{ commute.isPlace ? commute.workStation.name : stationLabel(commute.workStation.name) }}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    class="opt-seg-btn"
+                    :class="{ active: source === 'current' }"
+                    :aria-checked="source === 'current'"
+                    @click="source = 'current'"
+                  >
+                    현재 위치 (GPS)
                   </button>
                 </div>
               </div>
 
-              <div class="mt-battery-bar-row">
-                <div class="mt-battery-slider-wrap">
-                  <div class="mt-battery-track">
-                    <div
-                      class="mt-battery-fill"
-                      :style="{
-                        width: s.battery + '%',
-                        background: tone.gradient,
-                        boxShadow: tone.glow,
-                      }"
-                    ></div>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="100"
-                    step="5"
-                    v-model.number="s.battery"
-                    class="mt-battery-slider"
-                    aria-label="내 퇴근 배터리 직접 조절"
-                  />
+              <div class="opt-group">
+                <span class="opt-label">
+                  <TrainFront :size="12" :stroke-width="2.1" aria-hidden="true" />
+                  <span>이동 수단</span>
+                </span>
+                <div class="opt-seg-group" role="radiogroup" aria-label="이동 수단">
+                  <button
+                    v-for="m in transportModes"
+                    :key="m.key"
+                    type="button"
+                    role="radio"
+                    class="opt-seg-btn"
+                    :class="{ active: selectedTransport === m.key }"
+                    :aria-checked="selectedTransport === m.key"
+                    @click="selectedTransport = m.key"
+                  >
+                    {{ m.label }}
+                  </button>
                 </div>
               </div>
+
+              <Options v-model="options" schedule-only />
             </div>
           </div>
         </div>
 
-        <div ref="recoveryChoices" class="mt-short-break">
-          <Options v-model="options" choices-only />
-          <RouterLink v-if="s.user && !commute?.homeStation" class="text-btn" to="/commute">
-            귀가 위치 설정
-          </RouterLink>
-          <button type="button" class="primary mt-recommend-btn" :disabled="busy" @click="create()">
-            <Sparkles :size="14" :stroke-width="2" aria-hidden="true" />
-            <span>{{ recommending ? "찾는 중…" : "퇴근 코스 추천" }}</span>
-          </button>
-        </div>
+        <!-- 2. 인터랙티브 빳대리 미니게임 & 배터리 설정 카드 -->
+        <section class="bb-hero-card" aria-label="빳대리 상호작용 및 배터리 설정">
+          <BbatteryPlayground
+            v-model:battery="s.battery"
+            :category="options.category"
+            :user-title="userTitle"
+            @approved="s.notify('칼퇴 결재가 승인되었어요!')"
+            @charged="(lvl) => s.notify(`배터리가 ${lvl}%로 충전되었어요! ⚡`)"
+          />
 
-        <!-- Mindtrip 스타일 검색창 + 조건 필터 버튼 -->
-        <div class="mt-search-row">
-          <div class="mt-search-input">
-            <Search :size="16" :stroke-width="1.9" class="mt-search-icon" aria-hidden="true" />
-            <input
-              v-model="searchQuery"
-              type="text"
-              placeholder="장소, 동네 이름으로 검색 (예: 강남역, 성수, 카페)"
-              aria-label="장소 검색"
-            />
-            <button
-              v-if="searchQuery"
-              type="button"
-              class="mt-clear-btn"
-              aria-label="검색어 지우기"
-              @click="searchQuery = ''"
-            >
-              <X :size="14" :stroke-width="2" />
-            </button>
+          <!-- 현재 배터리 잔량 & 슬라이더 -->
+          <div class="bb-battery-block">
+            <div class="bb-battery-row">
+              <span class="bb-battery-title">
+                현재 배터리: <strong :style="{ color: tone.color }">{{ displayBattery }}%</strong>
+              </span>
+              <span class="bb-status-pill" :class="'is-' + batteryStatusBadge.tone">
+                <span>{{ batteryStatusBadge.text }}</span>
+                <AlertTriangle v-if="batteryStatusBadge.warn" :size="12" :stroke-width="2.3" />
+                <Zap v-else-if="batteryStatusBadge.tone === 'high'" :size="12" :stroke-width="2.3" />
+              </span>
+            </div>
+
+            <div class="bb-slider-wrap">
+              <div class="bb-slider-track">
+                <div
+                  class="bb-slider-fill"
+                  :style="{
+                    width: s.battery + '%',
+                    background: tone.gradient,
+                  }"
+                ></div>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                step="5"
+                v-model.number="s.battery"
+                class="bb-slider-input"
+                aria-label="나의 잔량 배터리 설정"
+              />
+            </div>
           </div>
+
+          <!-- 메인 코스 추천 CTA -->
           <button
             type="button"
-            class="mt-filter-btn"
-            :class="{ active: filterOpen || hasCustomOptions }"
-            @click="filterOpen = !filterOpen"
-            :aria-expanded="filterOpen"
+            class="bb-cta-btn"
+            :disabled="busy"
+            @click="create()"
           >
-            <SlidersHorizontal :size="14" :stroke-width="2" />
-            <span>조건</span>
-            <span v-if="hasCustomOptions" class="mt-filter-dot" aria-hidden="true"></span>
+            <Zap :size="16" :stroke-width="2.4" />
+            <span>{{ recommending ? "퇴근 코스 찾는 중…" : "퇴근 코스 추천 받기" }}</span>
           </button>
-        </div>
+        </section>
 
-        <!-- 접히는 세부 추천 조건 -->
-        <div class="condition-accordion" :class="{ open: filterOpen }">
-          <div class="condition-accordion-inner">
-            <div class="mt-filter-drawer">
-              <div class="mt-filter-row">
-                <div v-if="commute" class="opt-group">
-                  <span class="opt-label">
-                    <MapPin :size="12" :stroke-width="2.1" aria-hidden="true" />
-                    <span>출발 위치</span>
-                  </span>
-                  <div class="opt-seg-group" role="radiogroup" aria-label="출발 위치">
-                    <button
-                      type="button"
-                      role="radio"
-                      class="opt-seg-btn"
-                      :class="{ active: source === 'commute' }"
-                      :aria-checked="source === 'commute'"
-                      @click="source = 'commute'"
-                    >
-                      {{ commute.isPlace ? commute.workStation.name : stationLabel(commute.workStation.name) }}
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      class="opt-seg-btn"
-                      :class="{ active: source === 'current' }"
-                      :aria-checked="source === 'current'"
-                      @click="source = 'current'"
-                    >
-                      현재 위치 (GPS)
-                    </button>
-                  </div>
-                </div>
-                <Options v-model="options" schedule-only />
-                <details class="mt-full-course">
-                  <summary>여러 곳을 들르는 코스 조건</summary>
-                  <Options v-model="fullCourseOptions" choices-only />
-                  <button type="button" class="outline" :disabled="busy" @click="create(true)">여러 곳 코스 추천</button>
-                </details>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 이동 수단 빠른 전환 + 동선 반경 필터 바 -->
-        <div class="mt-mode-bar">
-          <div class="mt-transport-pills" role="radiogroup" aria-label="이동 수단 선택">
+        <!-- 3. 어떻게 쉴까요? -->
+        <section class="bb-pref-section" aria-label="쉬는 방식 선택">
+          <h2 class="bb-pref-title">어떻게 쉴까요?</h2>
+          <div class="bb-rest-grid" role="radiogroup" aria-label="어떻게 쉴까요?">
             <button
+              v-for="item in restStyles"
+              :key="item.key"
               type="button"
               role="radio"
-              v-for="m in transportModes"
-              :key="m.key"
-              class="mt-transport-pill"
-              :class="{ active: selectedTransport === m.key }"
-              :aria-checked="selectedTransport === m.key"
-              @click="selectedTransport = m.key"
+              class="bb-rest-pill"
+              :class="{ active: options.category === item.key }"
+              :aria-checked="options.category === item.key"
+              @click="options.category = item.key"
             >
-              <component :is="m.icon" :size="13" :stroke-width="2" aria-hidden="true" />
-              <span>{{ m.label }}</span>
+              <component :is="item.icon" :size="15" :stroke-width="2" />
+              <span>{{ item.label }}</span>
             </button>
           </div>
-          <button
-            v-if="commute && !searchQuery.trim()"
-            type="button"
-            class="mt-corridor-toggle"
-            :class="{ active: corridorOnly }"
-            @click="corridorOnly = !corridorOnly"
-          >
-            <span>{{ corridorOnly ? "동선 주변만" : "서울 전체" }}</span>
-          </button>
-        </div>
+        </section>
 
-        <!-- 카테고리 탭 (Mindtrip 'For you / Experiences / Restaurants' 스타일) -->
-        <nav class="mt-tabs" aria-label="탐색 카테고리">
-          <button
-            type="button"
-            v-for="tab in exploreTabs"
-            :key="tab.key"
-            :class="{ active: activeTab === tab.key }"
-            @click="activeTab = tab.key"
-          >
-            {{ tab.label }}
-          </button>
-        </nav>
-      </div>
+        <!-- 4. 퇴근길에 더 쓸 시간 (+30분 / +60분 / +90분 / +2시간) -->
+        <section class="bb-pref-section" aria-label="퇴근길에 더 쓸 시간">
+          <h2 class="bb-pref-title">퇴근길에 더 쓸 시간</h2>
+          <div class="bb-time-grid" role="radiogroup" aria-label="퇴근길에 더 쓸 시간">
+            <button
+              v-for="d in extraDurations"
+              :key="d.value"
+              type="button"
+              role="radio"
+              class="bb-time-pill"
+              :class="{ active: options.extraBudgetMinutes === d.value }"
+              :aria-checked="options.extraBudgetMinutes === d.value"
+              @click="options.extraBudgetMinutes = d.value"
+            >
+              <span>{{ d.label }}</span>
+              <Zap
+                v-if="d.bolt && options.extraBudgetMinutes === d.value"
+                :size="12"
+                :stroke-width="2.4"
+                class="bb-time-bolt"
+              />
+            </button>
+          </div>
+          <p class="bb-pref-hint">
+            <template v-if="options.extraBudgetMinutes === 120">
+              최대 2곳까지 조합된 여유로운 퇴근 코스를 추천해 드려요
+            </template>
+            <template v-else>
+              평소 퇴근길에 더 쓸 시간 · 우회 이동 포함
+            </template>
+          </p>
+        </section>
 
-      <!-- 패널 내부 독립 스크롤 콘텐츠 -->
-      <div class="mt-panel-scroll">
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <!-- 에러 알림 -->
+        <p v-if="error" class="error bb-home-error" role="alert">{{ error }}</p>
 
         <!-- 추천 로딩 상태 -->
-        <div v-if="recommending" class="mt-section">
+        <div v-if="recommending" class="bb-result-area">
           <ChargingLoader :steps="loadingSteps" :cards="2" compact />
         </div>
 
-        <!-- 추천 퇴근 코스 결과 (지도와 실시간 동선 연동) -->
-        <div v-else-if="result" ref="recommendationResults" class="mt-section mt-results-section">
-          <div class="mt-section-head">
-            <div class="mt-results-title-wrap">
-              <img
-                class="mascot-badge is-sm"
-                src="/images/bb_mascot/bb_restaurant.png"
-                alt=""
-                width="38"
-                height="38"
-              />
-              <div>
-                <h2>빳대리의 퇴근 제안서</h2>
-                <p class="mt-section-sub">
-                  {{ originDisplayName }} {{ clock(result.conditions.visitAt) }} 출발 ·
-                  <template v-if="shortBreakResult">+{{ result.conditions.extraBudgetMinutes }}분 · </template>
-                  <strong :style="{ color: resultTone.color }">{{ resultTone.label }} 맞춤</strong>
-                </p>
-              </div>
-            </div>
-            <div class="mt-results-actions">
-              <button type="button" class="mt-mini-btn" :disabled="busy" @click="create(!shortBreakResult)">
-                <RefreshCw :size="13" :stroke-width="2" :class="{ spin: busy }" />
-                <span>다시 추천</span>
-              </button>
-              <button
-                type="button"
-                class="mt-mini-btn"
-                aria-label="추천 결과 닫기"
-                @click="result = null"
+        <!-- 5. 추천 코스 3가지 한 번에 표시 -->
+        <section
+          v-else-if="result"
+          ref="recommendationResults"
+          class="bb-result-area"
+          aria-label="추천된 퇴근 코스 목록"
+        >
+          <div class="bb-result-head">
+            <h2>빳대리 추천 코스 {{ picks.length }}안</h2>
+            <button
+              type="button"
+              class="bb-refresh-btn"
+              :disabled="busy"
+              @click="create()"
+            >
+              <RefreshCw :size="13" :stroke-width="2" :class="{ spin: busy }" />
+              <span>다시 추천</span>
+            </button>
+          </div>
+
+          <!-- 추천 결과 없음 -->
+          <div v-if="!picks.length" class="bb-empty-result">
+            <p>조건에 맞는 퇴근 코스를 찾지 못했어요. 시간을 조금 늘려서 다시 찾아볼까요?</p>
+            <div class="bb-empty-actions">
+              <a
+                v-if="directHomeLink"
+                class="bb-secondary-btn"
+                :href="directHomeLink"
+                target="_blank"
+                rel="noopener noreferrer"
               >
-                <X :size="13" :stroke-width="2" />
-              </button>
-            </div>
-          </div>
-
-          <div v-if="!picks.length && shortBreakResult" class="mt-no-break">
-            <p class="note">퇴근길에 +{{ result.conditions.extraBudgetMinutes }}분 안에 들를 곳을 찾지 못했어요.</p>
-            <div class="mt-break-actions">
-              <a v-if="directHomeLink" class="outline" :href="directHomeLink" target="_blank" rel="noopener noreferrer">
-                오늘은 바로 귀가하기 <ArrowUpRight :size="13" aria-hidden="true" />
+                오늘은 바로 귀가하기
+                <ArrowUpRight :size="14" />
               </a>
-              <button v-if="nextBudget" type="button" class="outline" :disabled="busy" @click="retryWithMoreTime">
-                +{{ nextBudget }}분으로 다시 보기
+              <button
+                v-if="nextBudget"
+                type="button"
+                class="bb-primary-sub-btn"
+                :disabled="busy"
+                @click="retryWithMoreTime"
+              >
+                {{ nextBudget === 120 ? "+2시간으로 다시 보기" : `+${nextBudget}분으로 다시 보기` }}
               </button>
-              <button v-else type="button" class="outline" @click="chooseAnotherBreak">다른 쉬는 방식으로 보기</button>
             </div>
           </div>
-          <p v-else-if="!picks.length" class="note">
-            조건에 맞는 코스가 없어요. 오늘은 바로 집에 가서 배터리를 채워볼까요?
-          </p>
 
-          <div v-else class="mt-course-strip" id="short-break-results">
+          <!-- 추천 코스 3개 동시 표시 (클릭/호버 시 지도 경로 즉시 연동) -->
+          <div v-else class="bb-course-list">
             <article
-              v-for="(plan, idx) in visiblePicks"
+              v-for="(plan, idx) in picks"
               :key="plan.planId"
-              class="mt-course-card"
+              class="bb-course-card"
               :class="{ active: activePlanIndex === idx }"
               @mouseenter="activePlanIndex = idx"
               @click="activePlanIndex = idx"
             >
-              <div v-if="shortBreakResult" class="mt-break-times">
-                <strong>{{ clock(plan.estimatedHomeAt) }} 귀가 예상</strong>
-                <span>{{ plan.steps[0].plannedStayMinutes }}분 체류</span>
-                <span>직행 대비 이동 +{{ plan.extraTravelMinutes }}분</span>
-              </div>
-              <div v-else class="mt-course-top">
-                <div class="mt-break-times">
-                  <span class="match-tag">{{ resultTone.matchTag }}</span>
-                  <span v-if="courseEventTag(plan)" class="match-tag">{{ courseEventTag(plan) }}</span>
+              <div class="bb-course-top-row">
+                <div class="bb-course-badges">
+                  <span class="bb-rank-badge">추천 {{ idx + 1 }}</span>
+                  <span v-if="(plan.steps?.length ?? 0) >= 2" class="bb-multi-badge">
+                    {{ plan.steps.length }}곳 코스
+                  </span>
                 </div>
-                <span class="mt-course-time">약 {{ formatDuration(plan.totalMinutes) }}</span>
+                <div class="bb-course-meta-line">
+                  <template v-if="shortBreakResult && plan.steps?.length">
+                    <strong>{{ clock(plan.estimatedHomeAt) }} 귀가</strong>
+                    <span>· {{ stepCategoryLabel(plan) }} {{ plan.steps[0].plannedStayMinutes }}분</span>
+                    <span>· +{{ plan.extraTravelMinutes }}분</span>
+                  </template>
+                  <template v-else>
+                    <strong>{{ plan.estimatedHomeAt ? clock(plan.estimatedHomeAt) + " 귀가" : "맞춤 코스" }}</strong>
+                    <span>· 약 {{ formatDuration(plan.totalMinutes) }}</span>
+                  </template>
+                </div>
               </div>
-              <h3>{{ courseTitle(plan) }}</h3>
-              <p class="mt-course-reason">{{ courseReason(plan) }}</p>
-              <div class="mt-course-foot">
-                <span v-if="!shortBreakResult && plan.estimatedHomeAt">
-                  <strong>{{ clock(plan.estimatedHomeAt) }}</strong> 귀가 예상
-                </span>
+
+              <div class="bb-course-body">
+                <img
+                  :src="stepImage(plan)"
+                  :alt="courseTitle(plan)"
+                  class="bb-course-thumb"
+                  referrerpolicy="no-referrer"
+                  @error="markStepImageBroken(plan)"
+                />
+                <div class="bb-course-info">
+                  <h3>{{ courseTitle(plan) }}</h3>
+                  <p>{{ courseReason(plan) }}</p>
+                </div>
                 <RouterLink
-                  class="mt-course-detail"
+                  class="bb-go-btn"
                   :to="courseLink(result.requestId, plan.planId, resultSource)"
                   @click.stop
                 >
-                  상세 보기
-                  <ArrowRight :size="13" :stroke-width="2" />
+                  <Clock :size="13" :stroke-width="2.2" />
+                  <span>충전 시작</span>
                 </RouterLink>
               </div>
             </article>
           </div>
-          <button
-            v-if="collapsedPicks"
-            type="button"
-            class="text-btn mt-other-breaks"
-            aria-controls="short-break-results"
-            :aria-expanded="showAlternatives"
-            @click="toggleAlternatives"
-          >
-            {{ showAlternatives ? "다른 제안 접기" : "다른 제안 보기" }}
-          </button>
+        </section>
+
+        <!-- 추천 전: 탐색으로 가볍게 연결 -->
+        <div v-else class="bb-explore-nudge">
+          <RouterLink to="/explore" class="bb-explore-link">
+            <Compass :size="15" :stroke-width="2" />
+            <span>카페·맛집·영화·공연 직접 둘러보기</span>
+            <ArrowRight :size="14" :stroke-width="2" />
+          </RouterLink>
         </div>
-
-        <!-- Mindtrip 스타일 가로 스크롤 사진 카드 쉘프 -->
-        <div v-if="placesLoading" class="mt-section">
-          <div class="mt-shelf-skeleton">
-            <div v-for="n in 4" :key="n" class="mt-card-skeleton" aria-hidden="true">
-              <div class="mt-card-skeleton-img"></div>
-              <div class="skeleton-bar w-70"></div>
-              <div class="skeleton-bar w-50"></div>
-            </div>
-          </div>
-        </div>
-
-        <template v-else>
-          <section v-for="shelf in shelves" :key="shelf.key" class="mt-section">
-            <div class="mt-section-head">
-              <h2>{{ shelf.title }}</h2>
-              <span class="mt-section-count">{{ shelf.items.length }}곳</span>
-            </div>
-
-            <div class="mt-shelf">
-              <article
-                v-for="place in shelf.items"
-                :key="place.placeId"
-                class="shelf-card"
-                :class="{
-                  hovered: hoveredPlaceId === place.placeId,
-                  selected: selectedPlace?.placeId === place.placeId,
-                }"
-                @mouseenter="hoveredPlaceId = place.placeId"
-                @mouseleave="hoveredPlaceId = null"
-                @click="selectPlace(place)"
-              >
-                <div class="shelf-thumb-wrap">
-                  <img
-                    :src="placeImage(place)"
-                    :alt="place.name"
-                    loading="lazy"
-                    referrerpolicy="no-referrer"
-                    class="shelf-thumb"
-                    @error="markPlaceImageBroken(place.placeId)"
-                  />
-                  <div class="shelf-card-actions">
-                    <button
-                      type="button"
-                      class="shelf-icon-btn"
-                      title="AI 코스에 담기"
-                      aria-label="AI 코스에 담기"
-                      @click.stop="sendPlaceToChat(place)"
-                    >
-                      <Plus :size="14" :stroke-width="2.4" />
-                    </button>
-                    <a
-                      class="shelf-icon-btn"
-                      title="카카오 길찾기"
-                      aria-label="카카오 길찾기"
-                      target="_blank"
-                      rel="noopener"
-                      :href="
-                        'https://map.kakao.com/link/to/' +
-                        encodeURIComponent(place.name) +
-                        ',' +
-                        place.latitude +
-                        ',' +
-                        place.longitude
-                      "
-                      @click.stop
-                    >
-                      <ArrowUpRight :size="14" :stroke-width="2.2" />
-                    </a>
-                  </div>
-                </div>
-                <div class="shelf-body">
-                  <h3>{{ place.name }}</h3>
-                  <p class="shelf-meta">
-                    <span>
-                      {{ categoryLabels[place.foodType || place.category] || "충전 스팟" }}
-                    </span>
-                    <i>·</i>
-                    <span>약 {{ place.expectedStayMin }}분</span>
-                  </p>
-                  <span class="shelf-area">
-                    <MapPin :size="11" :stroke-width="2" aria-hidden="true" />
-                    {{ areaName(place.areaCode) }}
-                  </span>
-                </div>
-              </article>
-            </div>
-          </section>
-
-          <MovieGuide v-if="activeTab === 'ALL' || activeTab === 'EVENTS'" />
-          <!-- 영화·공연 쉘프 (ALL 또는 EVENTS 탭) -->
-          <section
-            v-if="(activeTab === 'ALL' || activeTab === 'EVENTS') && groupedEvents.length"
-            class="mt-section"
-          >
-            <div class="mt-section-head">
-              <h2>오늘 퇴근 후 영화·공연</h2>
-              <RouterLink class="text-btn mt-more-link" to="/explore">
-                전체 회차
-                <ArrowRight :size="14" :stroke-width="2" />
-              </RouterLink>
-            </div>
-            <div class="mt-shelf">
-              <article v-for="ev in groupedEvents" :key="ev.key" class="shelf-card is-event">
-                <div
-                  class="event-poster mt-event-poster"
-                  :class="ev.kind === 'MOVIE' ? 'is-movie' : 'is-perf'"
-                >
-                  <img
-                    v-if="ev.posterUrl && !brokenPosters[ev.key]"
-                    :src="ev.posterUrl"
-                    :alt="ev.title"
-                    class="event-poster-img"
-                    loading="lazy"
-                    referrerpolicy="no-referrer"
-                    @error="markPosterBroken(ev.key)"
-                  />
-                  <span class="event-poster-kind">
-                    <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="12" />
-                    <span>{{ ev.kind === "MOVIE" ? "영화" : "공연" }}</span>
-                  </span>
-                  <div
-                    v-if="!ev.posterUrl || brokenPosters[ev.key]"
-                    class="event-poster-art"
-                    aria-hidden="true"
-                  >
-                    <TossEmoji :symbol="ev.kind === 'MOVIE' ? '🎬' : '🎭'" :size="32" />
-                  </div>
-                  <img v-if="ev.posterUrl" :key="ev.posterUrl" :src="ev.posterUrl"
-                    class="event-cover" alt="" loading="lazy" referrerpolicy="no-referrer"
-                    @error="$event.target.hidden = true" />
-                </div>
-                <div class="shelf-body">
-                  <h3>{{ ev.title }}</h3>
-                  <p class="shelf-meta">{{ ev.venueName }}</p>
-                  <div class="event-times mt-event-times">
-                    <template v-for="sess in ev.times" :key="sess.sessionId">
-                      <a
-                        v-if="sess.bookingUrl"
-                        class="time-chip"
-                        :href="sess.bookingUrl"
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        {{ clock(sess.startsAt) }}
-                      </a>
-                      <RouterLink v-else class="time-chip" to="/explore">
-                        {{ clock(sess.startsAt) }}
-                      </RouterLink>
-                    </template>
-                  </div>
-                </div>
-              </article>
-            </div>
-          </section>
-
-          <div
-            v-if="activeTab !== 'EVENTS' && !shelves.length && !groupedEvents.length"
-            class="mt-empty-state"
-          >
-            <p>조건에 맞는 장소가 없어요. 검색어나 카테고리를 변경해 보세요.</p>
-          </div>
-        </template>
       </div>
     </section>
 
-    <!-- 모바일 지도/목록 전환 플로팅 버튼 -->
+    <!-- 모바일 지도/패널 전환 플로팅 버튼 -->
     <button
       type="button"
       class="mobile-map-toggle"
@@ -1206,51 +654,581 @@ function toggleAlternatives() {
     >
       <MapIcon v-if="mobileView === 'list'" :size="16" :stroke-width="2" />
       <ListIcon v-else :size="16" :stroke-width="2" />
-      <span>{{ mobileView === "list" ? "지도로 보기" : "목록으로 보기" }}</span>
+      <span>{{ mobileView === "list" ? "지도로 보기" : "카드로 보기" }}</span>
     </button>
   </div>
 </template>
 
 <style scoped>
-.mt-short-break {
-  display: grid;
-  gap: 12px;
-  padding: 14px 18px;
+.bb-home-panel {
+  width: min(468px, 47%);
 }
 
-.mt-short-break .mt-recommend-btn {
-  width: 100%;
-  justify-content: center;
-}
-
-.mt-break-times,
-.mt-break-actions {
+.bb-home-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 20px 26px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 1. Route Header */
+.bb-route-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bb-route-head-top {
+  display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.mt-break-times {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.mt-break-times strong {
-  color: var(--text-primary);
-  font-size: 0.95rem;
-}
-
-.mt-no-break {
-  display: grid;
+  justify-content: space-between;
   gap: 10px;
 }
 
-.mt-full-course > :not(summary) {
-  margin-top: 8px;
+.bb-route-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  min-width: 0;
 }
 
-.mt-other-breaks {
-  margin-top: 10px;
+.bb-route-title:hover {
+  color: var(--primary);
+}
+
+.bb-route-arrow,
+.bb-route-caret {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.bb-route-sub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.bb-settings-btn {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.bb-settings-btn:hover,
+.bb-settings-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(15, 107, 70, 0.28);
+  color: var(--primary);
+}
+
+.bb-settings-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+.bb-advanced-box {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 2. Interactive Hero Card */
+.bb-hero-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 14px;
+  box-shadow: 0 6px 20px rgba(25, 31, 40, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.bb-battery-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bb-battery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bb-battery-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bb-battery-title strong {
+  font-size: 15px;
+  font-weight: 800;
+  margin-left: 2px;
+}
+
+.bb-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.bb-status-pill.is-low {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.bb-status-pill.is-mid {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.bb-status-pill.is-high {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.bb-slider-wrap {
+  position: relative;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+
+.bb-slider-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: #edf0ed;
+  overflow: hidden;
+}
+
+.bb-slider-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.16s ease, background 0.25s ease;
+}
+
+.bb-slider-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.bb-slider-wrap:hover .bb-slider-track {
+  box-shadow: 0 0 0 3px rgba(15, 107, 70, 0.08);
+}
+
+/* Primary CTA */
+.bb-cta-btn {
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #22c55e 0%, #10b981 55%, #0f6b46 100%);
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 8px 18px rgba(16, 185, 129, 0.28);
+}
+
+.bb-cta-btn:hover:not(:disabled) {
+  filter: brightness(0.96);
+  transform: translateY(-1px);
+}
+
+.bb-cta-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+/* 3 & 4. Simple Preferences */
+.bb-pref-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bb-pref-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.bb-rest-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.bb-rest-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #f5f7f6;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bb-rest-pill:hover {
+  background: #ecf2ee;
+  color: var(--text-primary);
+}
+
+.bb-rest-pill.active {
+  background: var(--accent-soft);
+  border-color: rgba(15, 107, 70, 0.32);
+  color: var(--primary);
+}
+
+.bb-time-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.bb-time-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 39px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: #f5f7f6;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.bb-time-pill:hover {
+  background: #ecf2ee;
+  color: var(--text-primary);
+}
+
+.bb-time-pill.active {
+  background: var(--accent-soft);
+  border-color: rgba(15, 107, 70, 0.32);
+  color: var(--primary);
+}
+
+.bb-time-bolt {
+  color: #f59e0b;
+}
+
+.bb-pref-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.bb-home-error {
+  margin: 0;
+}
+
+/* 5. Recommended 3 Courses List */
+.bb-result-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bb-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bb-result-head h2 {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.bb-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bb-refresh-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.bb-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bb-course-card {
+  background: #ffffff;
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.bb-course-card:hover {
+  border-color: #c5d6cc;
+}
+
+.bb-course-card.active {
+  border-color: #10b981;
+  background: #f9fefb;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.12);
+}
+
+.bb-course-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bb-course-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bb-rank-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bb-multi-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.bb-course-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.bb-course-meta-line strong {
+  color: var(--text-primary);
+  font-weight: 800;
+}
+
+.bb-course-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bb-course-thumb {
+  width: 50px;
+  height: 50px;
+  border-radius: 11px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--surface-subtle);
+}
+
+.bb-course-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.bb-course-info h3 {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bb-course-info p {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bb-go-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #22c55e 0%, #10b981 100%);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bb-go-btn:hover {
+  filter: brightness(0.95);
+}
+
+/* Empty Recommendation */
+.bb-empty-result {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bb-empty-result p {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.bb-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bb-secondary-btn,
+.bb-primary-sub-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bb-secondary-btn {
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-primary);
+}
+
+.bb-primary-sub-btn {
+  border: 0;
+  background: var(--primary);
+  color: #ffffff;
+}
+
+/* Subtle Explore Nudge */
+.bb-explore-nudge {
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.bb-explore-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f6f8f7;
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bb-explore-link:hover {
+  background: var(--accent-soft);
+  border-color: rgba(15, 107, 70, 0.24);
+  color: var(--primary);
+}
+
+.bb-explore-link span {
+  flex: 1;
+}
+
+@media (max-width: 1023px) {
+  .bb-home-panel {
+    width: auto;
+  }
 }
 </style>

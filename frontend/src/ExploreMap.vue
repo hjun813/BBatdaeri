@@ -285,13 +285,17 @@ function stepRichCardHtml(step) {
   const timeText = step.arriveAt ? clock(step.arriveAt) : "";
   const catText = escapeHtml(stepCategoryText(step));
   const nameText = escapeHtml(step.name);
+  const detour =
+    props.activePlan?.extraTravelMinutes != null
+      ? ` (+${props.activePlan.extraTravelMinutes}분 우회)`
+      : "";
   return `<div class="mt-step-rich-card">
     <span class="mt-step-rich-tab">Step ${step.stepNo}</span>
     <div class="mt-step-rich-body">
       <img src="${stepThumb(step)}" alt="" referrerpolicy="no-referrer" class="mt-step-rich-thumb" />
       <div class="mt-step-rich-info">
         <strong>${nameText}</strong>
-        <small>${catText}${timeText ? " · " + timeText : ""}</small>
+        <small>${catText}${timeText ? " · " + timeText : ""}${escapeHtml(detour)}</small>
       </div>
     </div>
   </div>`;
@@ -336,7 +340,7 @@ function fitKakaoBounds(coords) {
   if (!kakaoMap || !coords.length || !window.kakao?.maps) return;
   const bounds = new window.kakao.maps.LatLngBounds();
   coords.forEach(([lat, lng]) => bounds.extend(new window.kakao.maps.LatLng(lat, lng)));
-  kakaoMap.setBounds(bounds, 48, 48, 48, window.innerWidth >= 1024 ? 580 : 36);
+  kakaoMap.setBounds(bounds, 48, 48, 48, window.innerWidth >= 1024 ? 460 : 36);
 }
 
 function drawKakaoPlaces() {
@@ -473,10 +477,11 @@ async function drawKakaoRoutes() {
       const mid = roadCoords[Math.floor(roadCoords.length / 2)];
       const mins = routeData.totalSeconds > 0 ? Math.max(1, Math.round(routeData.totalSeconds / 60)) : 0;
       const topText = mins ? `${rMeta.label} · 약 ${formatDuration(mins)}` : rMeta.label;
+      const bottomText = props.places.length > 0 ? `동선 주변 ${props.places.length}곳` : "평소 퇴근 동선";
       addOverlay(
         mid[0],
         mid[1],
-        `<div class="mt-callout-pill is-light"><small>${escapeHtml(topText)}</small><strong>동선 주변 ${props.places.length}곳</strong></div>`,
+        `<div class="mt-callout-pill is-light"><small>${escapeHtml(topText)}</small><strong>${escapeHtml(bottomText)}</strong></div>`,
         35,
       );
     }
@@ -625,7 +630,7 @@ function fitSmartBounds(coords) {
   const isDesktop = window.innerWidth >= 1024;
   leafletMap.fitBounds(coords, {
     maxZoom: 15,
-    paddingTopLeft: isDesktop ? [560, 48] : [36, 36],
+    paddingTopLeft: isDesktop ? [460, 48] : [36, 36],
     paddingBottomRight: [48, 48],
   });
 }

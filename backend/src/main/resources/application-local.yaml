@@ -12,5 +12,8 @@ springdoc:
     enabled: true
 
 bbatdaeri:
+  tour-import:
+    region: "${BBATDAERI_TOUR_REGION:11}"
+    cron: "${BBATDAERI_TOUR_CRON:0 0 4 * * *}"
   events:
     kopis-cron: "${BBATDAERI_KOPIS_CRON:0 20 4 * * *}"

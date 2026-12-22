@@ -230,7 +230,7 @@ public class RecommendationService {
                 reason += " 방문 전 운영시간을 확인해 주세요.";
             }
             var step = new Step(1, place.placeId(), place.name(), stay.category(), place.latitude(), place.longitude(),
-                    arriveAt, leaving, outbound, reason);
+                    arriveAt, leaving, outbound, reason, null, place.imageUrl());
             options.add(new Plan(UUID.randomUUID().toString(), base == null ? null : base.planId(), place.name(),
                     outbound + minutes + inbound, detour, inbound, leaving.plusMinutes(inbound), null, List.of(step), budget));
         }
@@ -394,7 +394,7 @@ public class RecommendationService {
                 reason = "TMAP 도보 시간으로 회차 시작 전 도착을 확인했습니다.";
             }
             steps.add(new Step(step.stepNo(), step.placeId(), step.name(), step.category(), step.latitude(), step.longitude(),
-                    arrival, leaving, Math.ceilDiv(leg.seconds(), 60), reason, step.eventSession()));
+                    arrival, leaving, Math.ceilDiv(leg.seconds(), 60), reason, step.eventSession(), step.imageUrl()));
             legs.add(new WalkingLeg(previousName, step.name(), leg.seconds(), leg.meters()));
             previous = next;
             previousName = step.name();
@@ -515,7 +515,7 @@ public class RecommendationService {
             }
             String category = matches(visit, Category.CAFE.name()) ? Category.CAFE.name() : place.category();
             steps.add(new Step(steps.size() + 1, place.placeId(), place.name(), category, place.latitude(),
-                    place.longitude(), clock, leaving, travel, reason, session == null ? null : session.info()));
+                    place.longitude(), clock, leaving, travel, reason, session == null ? null : session.info(), place.imageUrl()));
             previous = point;
             clock = leaving;
         }
@@ -587,7 +587,7 @@ public class RecommendationService {
 
         static Visit screening(Session session) {
             return new Visit(new Candidate(session.placeId(), session.title(), session.kind().name(),
-                    session.latitude(), session.longitude(), 0, "EVENT", null), session);
+                    session.latitude(), session.longitude(), 0, "EVENT", null, null), session);
         }
 
         String key() {

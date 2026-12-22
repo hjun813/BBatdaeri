@@ -176,7 +176,7 @@ public interface PlanMapper {
 
     @Select("""
             <script>
-            SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type FROM places
+            SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type, image_url FROM places
             WHERE is_active = TRUE AND source_type NOT LIKE 'KAKAO%' AND LEFT(source_type, 6) &lt;&gt; 'EVENT_'
             <if test="area != null">AND area_code = #{area}</if>
             <if test="lat != null">AND latitude BETWEEN #{lat} - 0.15 AND #{lat} + 0.15</if>
@@ -205,7 +205,7 @@ public interface PlanMapper {
                                @Param("categories") List<String> categories, @Param("avoid") Category avoid,
                                @Param("excluded") Set<String> excluded);
 
-    @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
+    @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type, image_url FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
     Candidate candidate(String id);
 
     @Select("""

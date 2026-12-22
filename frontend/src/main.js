@@ -18,7 +18,7 @@ const routes = [
   { path: "/commute", component: Account, meta: { auth: true } },
   { path: "/plans/:id", component: Detail, meta: { auth: true } },
   { path: "/records", component: Records, meta: { auth: true } },
-  { path: "/explore", component: Explore, meta: { auth: true } },
+  { path: "/explore", component: Explore },
   { path: "/chat", component: Chat, meta: { auth: true } },
   { path: "/:pathMatch(.*)*", redirect: "/" },
 ];

@@ -171,6 +171,11 @@ main.is-workspace {
   padding: 24px;
 }
 
+main.is-explore {
+  max-width: 1340px;
+  padding: 36px 32px 72px;
+}
+
 /* ==========================================================================
    Top Header (GNB) — 64px sticky translucent blur
    ========================================================================== */
