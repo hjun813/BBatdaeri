@@ -10,3 +10,7 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+
+bbatdaeri:
+  events:
+    kopis-cron: "${BBATDAERI_KOPIS_CRON:0 20 4 * * *}"

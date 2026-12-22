@@ -4580,20 +4580,28 @@ button:active:not(:disabled),
   flex-shrink: 0;
 }
 
+.rail-link:has(> .rail-mini-badge) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: 3px;
+}
+
 .rail-label {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .rail-mini-badge {
-  margin-left: auto;
+  grid-column: 1 / -1;
+  justify-self: start;
   font-size: 10px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: var(--radius-pill);
   background: var(--bg);
   color: var(--text-secondary);
-  max-width: 72px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
