@@ -84,6 +84,11 @@ class PlaceControllerTest {
                 public List<PlaceSummaryResponse> searchPlaces(String category, String areaCode, String query, int limit) {
                     return List.of();
                 }
+
+                @Override
+                public long countActiveNonEventPlaces() {
+                    return 100L;
+                }
             };
         }
     }
