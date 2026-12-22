@@ -23,6 +23,7 @@ const collapsed = ref(false);
 
 const isBusy = computed(() => s.routeLoading || s.activeRequests > 0);
 const isFullBleed = computed(() => route.path === "/");
+const isStandalone = computed(() => Boolean(route.meta?.standalone));
 const progressVisible = ref(false);
 const progressWidth = ref(0);
 let progressTimer, finishTimer;
@@ -93,6 +94,16 @@ const nav = [
     ></div>
   </div>
 
+  <!-- 랜딩 / 로그인 / 회원가입은 독립 풀스크린 레이아웃 -->
+  <template v-if="isStandalone">
+    <RouterView v-slot="{ Component }">
+      <Transition name="page-slide" mode="out-in">
+        <component :is="Component" :key="route.path" />
+      </Transition>
+    </RouterView>
+  </template>
+
+  <template v-else>
   <div class="app-shell" :class="{ 'is-collapsed': collapsed }">
     <!-- Mindtrip 스타일 좌측 슬림 사이드바 레일 (Desktop) -->
     <aside class="sidebar-rail" aria-label="사이드바 내비게이션">
@@ -235,6 +246,7 @@ const nav = [
   </nav>
 
   <BbatteryAgentWidget />
+  </template>
 
   <Transition name="toast-slide">
     <div v-if="s.notice" class="toast" role="status">
