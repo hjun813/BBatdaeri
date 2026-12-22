@@ -9,7 +9,6 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -107,9 +106,9 @@ public class PlanService {
                 throw ApiException.invalid("contextType을 선택해 주세요.");
             }
             boolean weekend = input.contextType() == Context.WEEKEND;
-            RouteInput route = weekend ? null : route(session.userId(), input.origin(), input.returnTo(), false);
+            RouteInput route = weekend ? null : route(session.userId(), input.origin(), input.returnTo(), input.extraBudgetMinutes() != null);
             Conditions conditions = weekend
-                    ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null)
+                    ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null, null)
                     : afterWork(input, null, route);
             List<Plan> options = weekend ? List.of()
                     : recommendations.recommendAfterWorkOptions(
@@ -212,7 +211,7 @@ public class PlanService {
             }
             String category = stepCategory(base.steps().get(stepNo - 1));
             Conditions saved = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
-            RouteInput route = route(userId, input.origin(), input.returnTo(), false);
+            RouteInput route = route(userId, input.origin(), input.returnTo(), saved.extraBudgetMinutes() != null);
             Conditions proposed = replacement(saved, List.of(category), stepNo, base.steps().size());
             Plan revised = first(recommendations.recommendReplacement(proposed, route.origin(), route.returnTo(),
                     base, mapper.shownPlaces(requestId, stepNo)));
@@ -237,11 +236,16 @@ public class PlanService {
             if (input.contextType() != null && input.contextType() != Context.AFTER_WORK) {
                 throw ApiException.invalid("추천 요청의 유형은 변경할 수 없습니다.");
             }
-            RouteInput route = route(userId, input.origin(), input.returnTo(), false);
-            Conditions updated = afterWork(input, conditions(row), route);
+            Conditions saved = conditions(row);
+            RouteInput route = route(userId, input.origin(), input.returnTo(),
+                    saved.extraBudgetMinutes() != null || input.extraBudgetMinutes() != null);
+            Conditions updated = afterWork(input, saved, route);
             Plan previous = assemble(mapper.latestPlan(requestId));
             Plan plan = first(recommendations.recommend(updated, route.origin(), route.returnTo(), previous));
             Outcome result = outcome(plan);
+            if (plan == null && updated.extraBudgetMinutes() != null) {
+                return new RequestResult(requestId, State.DRAFT, result, saved, null);
+            }
             savePlan(requestId, plan, updated);
             updateRequest(requestId, updated, result);
             return new RequestResult(requestId, State.DRAFT, result, updated, plan);
@@ -281,9 +285,9 @@ public class PlanService {
             if (state(mapper.confirmation(requestId)) == State.COMPLETED) {
                 throw conflict("완료한 코스는 수정할 수 없습니다.");
             }
-            route = route(userId, input.origin(), input.returnTo(), false);
             base = requirePlan(requestId, input.basePlanId());
             previous = decode(mapper.planConditions(requestId, base.planId()), Conditions.class);
+            route = route(userId, input.origin(), input.returnTo(), previous.extraBudgetMinutes() != null);
         } else if (input.basePlanId() != null) {
             base = requirePlan(requestId, input.basePlanId());
         } else {
@@ -326,7 +330,8 @@ public class PlanService {
             }
             Integer mergedReplace = next.replaceStep() != null ? next.replaceStep()
                     : (row.contextType() == Context.AFTER_WORK ? intent.replaceStep() : null);
-            Integer mergedWindow = intent.availableMinutes() != null ? intent.availableMinutes() : next.availableMinutes();
+            Integer mergedWindow = next.extraBudgetMinutes() == null && intent.availableMinutes() != null
+                    ? intent.availableMinutes() : next.availableMinutes();
             Integer mergedStops = requestedStops == null && intent.maxStops() != null ? intent.maxStops() : next.maxStops();
             OffsetDateTime mergedVisit = next.visitAt();
             if (mergedVisit == null && intent.dateHint() != null) {
@@ -339,7 +344,7 @@ public class PlanService {
                 };
             }
             next = new Conditions(next.fatigueLevel(), mergedArea, mergedVisit, next.transport(),
-                    mergedWindow, next.budgetLimitKrw(), mergedCats, mergedReplace, mergedStops, next.avoidCategory());
+                    mergedWindow, next.budgetLimitKrw(), mergedCats, mergedReplace, mergedStops, next.avoidCategory(), next.extraBudgetMinutes());
         }
         if (base != null && next.replaceStep() == null && chat.describesReplacement(input.text())) {
             Integer byName = chat.mentionedStep(input.text(), base);
@@ -390,7 +395,7 @@ public class PlanService {
                                 .atTime(14, 0).atZone(LOCAL_ZONE).toOffsetDateTime();
                 next = new Conditions(next.fatigueLevel(), resolvedArea, resolvedVisit,
                         next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
-                        next.categories(), next.replaceStep(), stops, next.avoidCategory());
+                        next.categories(), next.replaceStep(), stops, next.avoidCategory(), null);
             }
         }
         List<String> missing = new ArrayList<>();
@@ -414,6 +419,10 @@ public class PlanService {
             return new MessageResult(requestId, Outcome.NEEDS_INPUT, "현재 코스에 있는 장소 순서를 알려 주세요.",
                     List.of("stepNo"), null);
         }
+        if (next.extraBudgetMinutes() != null && next.maxStops() != null && next.maxStops() > 1) {
+            return new MessageResult(requestId, Outcome.NEEDS_INPUT,
+                    "이 퇴근 코스는 한 곳만 들러요. 바꾸고 싶은 장소 유형을 알려 주세요.", List.of("preference"), null);
+        }
         if (row.contextType() == Context.AFTER_WORK && next.replaceStep() == null
                 && equivalent(previous, next) && !chat.describesChange(input.text())) {
             return new MessageResult(requestId, Outcome.NEEDS_INPUT,
@@ -423,12 +432,12 @@ public class PlanService {
         Plan basePlan = base;
         List<Plan> options = recommendations.recommend(next, weekend ? null : route.origin(),
                 weekend ? null : route.returnTo(), base);
-        if (options.isEmpty() && next.categories() != null && !next.categories().isEmpty()
+        if (options.isEmpty() && next.extraBudgetMinutes() == null && next.categories() != null && !next.categories().isEmpty()
                 && !next.categories().contains(Category.CAFE.name())
                 && !next.categories().contains(Category.RESTAURANT.name())) {
             Conditions relaxed = new Conditions(next.fatigueLevel(), next.areaCode(), next.visitAt(),
                     next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
-                    List.of(), next.replaceStep(), next.maxStops(), next.avoidCategory());
+                    List.of(), next.replaceStep(), next.maxStops(), next.avoidCategory(), null);
             options = recommendations.recommend(relaxed, weekend ? null : route.origin(),
                     weekend ? null : route.returnTo(), base);
             if (!options.isEmpty()) {
@@ -489,7 +498,7 @@ public class PlanService {
     private Conditions replacement(Conditions conditions, List<String> categories, Integer step, Integer maxStops) {
         return new Conditions(conditions.fatigueLevel(), conditions.areaCode(), conditions.visitAt(),
                 conditions.transport(), conditions.availableMinutes(), conditions.budgetLimitKrw(), categories, step,
-                maxStops, conditions.avoidCategory());
+                maxStops, conditions.avoidCategory(), conditions.extraBudgetMinutes());
     }
 
     @Transactional
@@ -661,7 +670,19 @@ public class PlanService {
         if (maxStops != null && (maxStops < 1 || maxStops > 2)) {
             throw ApiException.invalid("maxStops는 1 또는 2여야 합니다.");
         }
-        return new Conditions(fatigue, null, visitAt, transport, window, budget, categories, null, maxStops, route.avoidCategory());
+        Integer extra = input.extraBudgetMinutes() != null ? input.extraBudgetMinutes()
+                : current == null ? null : current.extraBudgetMinutes();
+        if (extra != null) {
+            if (!Set.of(30, 60, 90).contains(extra)) {
+                throw ApiException.invalid("퇴근길에 더 쓸 시간은 30분, 60분, 90분 중에서 선택해 주세요.");
+            }
+            if (categories.size() != 1 || !Set.of("CAFE", "OUTDOOR", "RESTAURANT", "FOOD").contains(categories.getFirst())) {
+                throw ApiException.invalid("더 쓸 시간으로 추천받으려면 카페, 산책, 식사 중 한 가지를 선택해 주세요.");
+            }
+            maxStops = 1;
+        }
+        return new Conditions(fatigue, null, visitAt, transport, window, budget, categories, null, maxStops,
+                route.avoidCategory(), extra);
     }
 
     private OffsetDateTime defaultAfterWorkDeparture() {
@@ -813,7 +834,7 @@ public class PlanService {
         }
         List<Step> steps = mapper.steps(row.planId()).stream().map(this::assembleStep).toList();
         return new Plan(row.planId(), row.parentPlanId(), row.summary(), row.totalMinutes(), row.extraTravelMinutes(),
-                row.returnTravelMinutes(), outputTime(row.estimatedHomeAt()), row.estimatedCostKrw(), steps);
+                row.returnTravelMinutes(), outputTime(row.estimatedHomeAt()), row.estimatedCostKrw(), steps, row.extraBudgetMinutes());
     }
 
     private Step assembleStep(StepRow step) {

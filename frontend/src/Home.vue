@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { ref, computed, nextTick, onMounted, onBeforeUnmount, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   useApp,
@@ -45,7 +45,8 @@ const s = useApp(),
   { busy, error, run } = useAction();
 
 // Commute & After-work recommender state
-const options = ref({ category: "MIX", availableMin: 180, time: "" });
+const options = ref({ category: "CAFE", extraBudgetMinutes: 30, time: "" });
+const fullCourseOptions = ref({ category: "MIX", availableMin: 180 });
 const filterOpen = ref(false),
   source = ref("current"),
   commute = ref(null),
@@ -61,7 +62,11 @@ const transportModes = [
 ];
 const resultSource = ref("current");
 const resultOrigin = ref(null);
+const resultHome = ref(null);
 const resultBattery = ref(s.battery);
+const showAlternatives = ref(false);
+const recoveryChoices = ref(null);
+const recommendationResults = ref(null);
 const recommending = ref(false);
 
 // Explore Places & Map sync state
@@ -108,15 +113,18 @@ onBeforeUnmount(() => cancelAnimationFrame(rafId));
 
 const tone = computed(() => batteryTone(s.battery));
 const resultTone = computed(() => batteryTone(resultBattery.value));
-const hasCustomOptions = computed(
-  () =>
-    options.value.category !== "MIX" ||
-    options.value.availableMin !== 180 ||
-    !!options.value.time,
-);
+const hasCustomOptions = computed(() => !!options.value.time);
 
 const picks = computed(() => result.value?.options ?? []);
 const activePlan = computed(() => picks.value[activePlanIndex.value] ?? null);
+const shortBreakResult = computed(() => result.value?.conditions.extraBudgetMinutes != null);
+const collapsedPicks = computed(() => shortBreakResult.value && resultTone.value.key === "low" && picks.value.length > 1);
+const visiblePicks = computed(() => collapsedPicks.value && !showAlternatives.value ? picks.value.slice(0, 1) : picks.value);
+const nextBudget = computed(() => result.value?.conditions.extraBudgetMinutes < 90
+  ? result.value.conditions.extraBudgetMinutes + 30 : null);
+const directHomeLink = computed(() => resultHome.value
+  ? `https://map.kakao.com/link/to/${encodeURIComponent("집")},${resultHome.value.latitude},${resultHome.value.longitude}`
+  : null);
 
 const batteryEmojis = { high: "⚡", mid: "🌤️", low: "🪫" };
 
@@ -242,7 +250,7 @@ const loadingSteps = computed(() => {
   return [
     `${routeText} 퇴근길, 제가 먼저 지도 펼쳐보고 있습니다`,
     batteryStep,
-    "귀가 시간 딱 맞춰서 퇴근안 3건 올립니다!",
+    "집에 도착할 시각까지 계산하고 있어요",
   ];
 });
 
@@ -506,13 +514,18 @@ function sendPlaceToChat(place) {
   });
 }
 
-function create() {
+function create(fullCourse = false) {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
     recommending.value = true;
     selectedPlace.value = null;
     try {
+      if (!fullCourse && !commute.value?.homeStation) {
+        throw Error("귀가 시간을 계산할 수 있도록 집 근처 역이나 장소를 먼저 저장해 주세요.");
+      }
       const departureSource = source.value;
+      const chosenOptions = fullCourse ? { ...fullCourseOptions.value, time: options.value.time } : { ...options.value };
+      const chosenTransport = selectedTransport.value;
       const stationName =
         departureSource === "commute" ? commute.value?.workStation.name : null;
       const { origin, returnTo, accuracy } = await resolveTrip(
@@ -535,9 +548,9 @@ function create() {
           "POST",
           afterWorkInput(
             trip,
-            options.value,
+            chosenOptions,
             chosenBattery,
-            selectedTransport.value,
+            chosenTransport,
           ),
         ),
         minCraftDelay,
@@ -545,13 +558,39 @@ function create() {
       s.rememberTrip(recommendation.requestId, trip);
       resultSource.value = departureSource;
       resultOrigin.value = { ...origin, accuracy, stationName };
+      resultHome.value = returnTo;
       resultBattery.value = chosenBattery;
       activePlanIndex.value = 0;
+      showAlternatives.value = false;
       result.value = recommendation;
     } finally {
       recommending.value = false;
     }
+    await nextTick();
+    recommendationResults.value?.scrollIntoView({ block: "nearest" });
   });
+}
+
+function retryWithMoreTime() {
+  const conditions = result.value.conditions;
+  options.value = {
+    category: conditions.categories[0],
+    extraBudgetMinutes: nextBudget.value,
+    time: conditions.visitAt.slice(0, 16),
+  };
+  selectedTransport.value = conditions.transport;
+  source.value = resultSource.value;
+  create();
+}
+
+function chooseAnotherBreak() {
+  const choice = recoveryChoices.value?.querySelector('[aria-label="쉬는 방식"] button[aria-checked="true"]');
+  choice?.focus();
+}
+
+function toggleAlternatives() {
+  showAlternatives.value = !showAlternatives.value;
+  if (!showAlternatives.value) activePlanIndex.value = 0;
 }
 </script>
 
@@ -748,18 +787,20 @@ function create() {
                     aria-label="내 퇴근 배터리 직접 조절"
                   />
                 </div>
-                <button
-                  type="button"
-                  class="primary mt-recommend-btn"
-                  :disabled="busy"
-                  @click="create"
-                >
-                  <Sparkles :size="14" :stroke-width="2" />
-                  <span>{{ recommending ? "조합 중…" : "퇴근 코스 추천" }}</span>
-                </button>
               </div>
             </div>
           </div>
+        </div>
+
+        <div ref="recoveryChoices" class="mt-short-break">
+          <Options v-model="options" choices-only />
+          <RouterLink v-if="s.user && !commute?.homeStation" class="text-btn" to="/commute">
+            귀가 위치 설정
+          </RouterLink>
+          <button type="button" class="primary mt-recommend-btn" :disabled="busy" @click="create()">
+            <Sparkles :size="14" :stroke-width="2" aria-hidden="true" />
+            <span>{{ recommending ? "찾는 중…" : "퇴근 코스 추천" }}</span>
+          </button>
         </div>
 
         <!-- Mindtrip 스타일 검색창 + 조건 필터 버튼 -->
@@ -828,7 +869,12 @@ function create() {
                     </button>
                   </div>
                 </div>
-                <Options v-model="options" />
+                <Options v-model="options" schedule-only />
+                <details class="mt-full-course">
+                  <summary>여러 곳을 들르는 코스 조건</summary>
+                  <Options v-model="fullCourseOptions" choices-only />
+                  <button type="button" class="outline" :disabled="busy" @click="create(true)">여러 곳 코스 추천</button>
+                </details>
               </div>
             </div>
           </div>
@@ -886,7 +932,7 @@ function create() {
         </div>
 
         <!-- 추천 퇴근 코스 결과 (지도와 실시간 동선 연동) -->
-        <div v-else-if="result" class="mt-section mt-results-section">
+        <div v-else-if="result" ref="recommendationResults" class="mt-section mt-results-section">
           <div class="mt-section-head">
             <div class="mt-results-title-wrap">
               <img
@@ -897,15 +943,16 @@ function create() {
                 height="38"
               />
               <div>
-                <h2>빳대리의 퇴근 제안서<span v-if="picks.length"> ({{ picks.length }}안)</span></h2>
+                <h2>빳대리의 퇴근 제안서</h2>
                 <p class="mt-section-sub">
-                  {{ originDisplayName }} 출발 · {{ clock(result.conditions.visitAt) }} 기준 ·
+                  {{ originDisplayName }} {{ clock(result.conditions.visitAt) }} 출발 ·
+                  <template v-if="shortBreakResult">+{{ result.conditions.extraBudgetMinutes }}분 · </template>
                   <strong :style="{ color: resultTone.color }">{{ resultTone.label }} 맞춤</strong>
                 </p>
               </div>
             </div>
             <div class="mt-results-actions">
-              <button type="button" class="mt-mini-btn" :disabled="busy" @click="create">
+              <button type="button" class="mt-mini-btn" :disabled="busy" @click="create(!shortBreakResult)">
                 <RefreshCw :size="13" :stroke-width="2" :class="{ spin: busy }" />
                 <span>다시 추천</span>
               </button>
@@ -920,32 +967,47 @@ function create() {
             </div>
           </div>
 
-          <p v-if="!picks.length" class="note">
+          <div v-if="!picks.length && shortBreakResult" class="mt-no-break">
+            <p class="note">퇴근길에 +{{ result.conditions.extraBudgetMinutes }}분 안에 들를 곳을 찾지 못했어요.</p>
+            <div class="mt-break-actions">
+              <a v-if="directHomeLink" class="outline" :href="directHomeLink" target="_blank" rel="noopener noreferrer">
+                오늘은 바로 귀가하기 <ArrowUpRight :size="13" aria-hidden="true" />
+              </a>
+              <button v-if="nextBudget" type="button" class="outline" :disabled="busy" @click="retryWithMoreTime">
+                +{{ nextBudget }}분으로 다시 보기
+              </button>
+              <button v-else type="button" class="outline" @click="chooseAnotherBreak">다른 쉬는 방식으로 보기</button>
+            </div>
+          </div>
+          <p v-else-if="!picks.length" class="note">
             조건에 맞는 코스가 없어요. 오늘은 바로 집에 가서 배터리를 채워볼까요?
           </p>
 
-          <div v-else class="mt-course-strip">
+          <div v-else class="mt-course-strip" id="short-break-results">
             <article
-              v-for="(plan, idx) in picks"
+              v-for="(plan, idx) in visiblePicks"
               :key="plan.planId"
               class="mt-course-card"
               :class="{ active: activePlanIndex === idx }"
               @mouseenter="activePlanIndex = idx"
               @click="activePlanIndex = idx"
             >
-              <div class="mt-course-top">
-                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <div v-if="shortBreakResult" class="mt-break-times">
+                <strong>{{ clock(plan.estimatedHomeAt) }} 귀가 예상</strong>
+                <span>{{ plan.steps[0].plannedStayMinutes }}분 체류</span>
+                <span>직행 대비 이동 +{{ plan.extraTravelMinutes }}분</span>
+              </div>
+              <div v-else class="mt-course-top">
+                <div class="mt-break-times">
                   <span class="match-tag">{{ resultTone.matchTag }}</span>
-                  <span v-if="courseEventTag(plan)" class="match-tag" style="background: rgba(124, 58, 237, 0.12); color: #6d28d9;">
-                    {{ courseEventTag(plan) }}
-                  </span>
+                  <span v-if="courseEventTag(plan)" class="match-tag">{{ courseEventTag(plan) }}</span>
                 </div>
                 <span class="mt-course-time">약 {{ formatDuration(plan.totalMinutes) }}</span>
               </div>
               <h3>{{ courseTitle(plan) }}</h3>
               <p class="mt-course-reason">{{ courseReason(plan) }}</p>
               <div class="mt-course-foot">
-                <span v-if="plan.estimatedHomeAt">
+                <span v-if="!shortBreakResult && plan.estimatedHomeAt">
                   <strong>{{ clock(plan.estimatedHomeAt) }}</strong> 귀가 예상
                 </span>
                 <RouterLink
@@ -959,6 +1021,16 @@ function create() {
               </div>
             </article>
           </div>
+          <button
+            v-if="collapsedPicks"
+            type="button"
+            class="text-btn mt-other-breaks"
+            aria-controls="short-break-results"
+            :aria-expanded="showAlternatives"
+            @click="toggleAlternatives"
+          >
+            {{ showAlternatives ? "다른 제안 접기" : "다른 제안 보기" }}
+          </button>
         </div>
 
         <!-- Mindtrip 스타일 가로 스크롤 사진 카드 쉘프 -->
@@ -1138,3 +1210,47 @@ function create() {
     </button>
   </div>
 </template>
+
+<style scoped>
+.mt-short-break {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.mt-short-break .mt-recommend-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.mt-break-times,
+.mt-break-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mt-break-times {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.mt-break-times strong {
+  color: var(--text-primary);
+  font-size: 0.95rem;
+}
+
+.mt-no-break {
+  display: grid;
+  gap: 10px;
+}
+
+.mt-full-course > :not(summary) {
+  margin-top: 8px;
+}
+
+.mt-other-breaks {
+  margin-top: 10px;
+}
+</style>

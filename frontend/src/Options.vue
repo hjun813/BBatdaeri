@@ -2,7 +2,7 @@
 import { categories } from "./store";
 import { Clock, Sparkles, CalendarClock } from "lucide-vue-next";
 
-defineProps({ hideTaste: Boolean });
+defineProps({ choicesOnly: Boolean, scheduleOnly: Boolean });
 const model = defineModel({ required: true });
 
 const durations = [
@@ -10,6 +10,12 @@ const durations = [
   { value: 180, label: "3시간" },
   { value: 240, label: "4시간" },
 ];
+const shortBreaks = {
+  CAFE: "조용히 앉고 싶어요",
+  OUTDOOR: "잠깐 걷고 싶어요",
+  RESTAURANT: "든든하게 먹고 싶어요",
+};
+const extraDurations = [30, 60, 90];
 
 function tomorrowAt18() {
   const d = new Date();
@@ -21,16 +27,16 @@ function tomorrowAt18() {
 
 <template>
   <div class="opt-stack">
-    <div v-if="!hideTaste" class="opt-group">
+    <div v-if="!scheduleOnly" class="opt-group">
       <span class="opt-label">
         <Sparkles :size="12" :stroke-width="2.1" aria-hidden="true" />
-        <span>오늘의 취향</span>
+        <span>{{ model.extraBudgetMinutes == null ? "오늘의 취향" : "어떻게 쉬고 싶어요?" }}</span>
       </span>
-      <div class="opt-chip-group" role="radiogroup" aria-label="오늘의 취향">
+      <div class="opt-chip-group" role="radiogroup" :aria-label="model.extraBudgetMinutes == null ? '오늘의 취향' : '쉬는 방식'">
         <button
           type="button"
           role="radio"
-          v-for="(label, k) in categories"
+          v-for="(label, k) in model.extraBudgetMinutes == null ? categories : shortBreaks"
           :key="k"
           class="opt-chip"
           :class="{ active: model.category === k }"
@@ -42,7 +48,29 @@ function tomorrowAt18() {
       </div>
     </div>
 
-    <div class="opt-group">
+    <div v-if="!scheduleOnly && model.extraBudgetMinutes != null" class="opt-group">
+      <span class="opt-label">
+        <Clock :size="12" :stroke-width="2.1" aria-hidden="true" />
+        <span>퇴근길에 더 쓸 시간</span>
+      </span>
+      <div class="opt-seg-group" role="radiogroup" aria-label="퇴근길에 더 쓸 시간">
+        <button
+          v-for="duration in extraDurations"
+          :key="duration"
+          type="button"
+          role="radio"
+          class="opt-seg-btn"
+          :class="{ active: model.extraBudgetMinutes === duration }"
+          :aria-checked="model.extraBudgetMinutes === duration"
+          @click="model.extraBudgetMinutes = duration"
+        >
+          +{{ duration }}분
+        </button>
+      </div>
+      <p class="opt-hint">바로 귀가할 때보다 더 쓸 시간이에요. 우회 이동도 포함해요.</p>
+    </div>
+
+    <div v-else-if="!scheduleOnly" class="opt-group">
       <span class="opt-label">
         <Clock :size="12" :stroke-width="2.1" aria-hidden="true" />
         <span>가용 시간</span>
@@ -63,7 +91,7 @@ function tomorrowAt18() {
       </div>
     </div>
 
-    <div class="opt-group">
+    <div v-if="!choicesOnly" class="opt-group">
       <div class="opt-label-row">
         <span class="opt-label">
           <CalendarClock :size="12" :stroke-width="2.1" aria-hidden="true" />

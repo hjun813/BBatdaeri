@@ -88,6 +88,7 @@ function stepPhoto(step) {
 }
 
 function stayMinutes(step) {
+  if (step.plannedStayMinutes != null) return step.plannedStayMinutes;
   if (!step.arriveAt || !step.leaveAt) return 60;
   const diff = Math.round((Date.parse(step.leaveAt) - Date.parse(step.arriveAt)) / 60000);
   return diff > 0 ? diff : 60;
@@ -190,7 +191,8 @@ const ratingLabels = {
 function openEdit() {
   const conditions = detail.value.conditions;
   const cats = conditions.categories ?? [];
-  const category = cats.includes("PERFORMANCE")
+  const shortBreak = selected.value?.extraBudgetMinutes != null;
+  const category = shortBreak ? selected.value.steps[0].category : cats.includes("PERFORMANCE")
     ? "PERFORMANCE"
     : cats.includes("MOVIE")
       ? "MOVIE"
@@ -199,8 +201,9 @@ function openEdit() {
         : "MIX";
   opts.value = {
     battery: batteryByFatigue[conditions.fatigueLevel] ?? 50,
-    category,
+    category: conditions.extraBudgetMinutes != null && category === "FOOD" ? "RESTAURANT" : category,
     availableMin: conditions.availableMinutes,
+    extraBudgetMinutes: selected.value?.extraBudgetMinutes ?? conditions.extraBudgetMinutes,
     time: conditions.visitAt?.slice(0, 16) ?? "",
   };
   editing.value = true;
@@ -222,6 +225,10 @@ function edit() {
       delete input.preferredCategories;
     }
     const result = await s.api(base, "PATCH", input);
+    if (opts.value.extraBudgetMinutes != null && result.outcome === "NO_MATCH") {
+      s.notify("바꾼 조건에 맞는 곳이 없어요. 보고 있던 코스는 그대로예요.");
+      return;
+    }
     editing.value = false;
     if (!result.plan) await load(selected.value?.planId);
     await applyRecommendation(result);
@@ -458,8 +465,8 @@ onMounted(() =>
           <div class="detail-stat">
             <span class="detail-stat-icon"><Timer :size="16" :stroke-width="2" /></span>
             <div>
-              <small>총 소요 시간</small>
-              <strong>{{ formatDuration(selected.totalMinutes) }}</strong>
+              <small>{{ selected.extraBudgetMinutes != null ? "퇴근길에 더 쓸 시간" : "총 소요 시간" }}</small>
+              <strong>{{ selected.extraBudgetMinutes != null ? `+${selected.extraBudgetMinutes}분` : formatDuration(selected.totalMinutes) }}</strong>
             </div>
           </div>
           <div class="detail-stat">

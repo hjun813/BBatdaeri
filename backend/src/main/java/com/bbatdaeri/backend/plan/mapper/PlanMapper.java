@@ -18,7 +18,9 @@ public interface PlanMapper {
             """;
     String PLAN_FIELDS = """
             SELECT plan_id, parent_plan_id, summary, total_min, extra_travel_min, return_travel_min,
-                   estimated_home_at, estimated_cost FROM plans WHERE request_id = #{requestId}
+                   estimated_home_at, estimated_cost,
+                   CAST(NULLIF(constraints_snapshot->>'$.extraBudgetMinutes', 'null') AS UNSIGNED) AS extra_budget_minutes
+            FROM plans WHERE request_id = #{requestId}
             """;
 
     @Select(OWNED_REQUEST)

@@ -91,7 +91,7 @@ class ChatConditions {
         }
         Integer window = old.availableMinutes();
         var duration = WINDOW.matcher(lower);
-        if (duration.find()) {
+        if (old.extraBudgetMinutes() == null && duration.find()) {
             window = Integer.parseInt(duration.group(1)) * ("시간".equals(duration.group(2)) ? 60 : 1);
         }
         Integer budget = old.budgetLimitKrw();
@@ -115,7 +115,7 @@ class ChatConditions {
             throw ApiException.invalid("가용 시간은 1~1440분이어야 합니다.");
         }
         return new Conditions(fatigue, area(lower, old.areaCode()), visitTime(lower, old.visitAt()),
-                transport, window, budget, List.copyOf(categories), position, stops, old.avoidCategory());
+                transport, window, budget, List.copyOf(categories), position, stops, old.avoidCategory(), old.extraBudgetMinutes());
     }
 
     Category namedReplacement(String text) {

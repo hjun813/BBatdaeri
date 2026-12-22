@@ -40,6 +40,72 @@ class MvpMySqlIntegrationTest {
     @Autowired JdbcTemplate database;
 
     @Test
+    void keepsShortBreakBudgetThroughDetailEditsAndReplacements() throws Exception {
+        Session session = signupAndLogin();
+        for (double latitude : new double[]{38.046, 38.047, 38.052, 38.053}) {
+            String id = UUID.randomUUID().toString();
+            database.update("""
+                    INSERT INTO places (place_id, source_type, external_id, name, category, latitude, longitude,
+                                        expected_stay_min, food_type)
+                    VALUES (?, 'TEST', ?, '귀가 근처 테스트 카페', 'FOOD', ?, 127.9, 45, 'CAFE')
+                    """, id, id, latitude);
+        }
+        String route = """
+                "origin":{"latitude":37.9,"longitude":127.9},"returnTo":{"latitude":38.05,"longitude":127.9}
+                """;
+        String input = """
+                {"contextType":"AFTER_WORK","fatigueLevel":"HIGH","transport":"TRANSIT",
+                 "visitAt":"2027-01-08T18:00:00+09:00","preferredCategories":["CAFE"],"extraBudgetMinutes":30,%s}
+                """.formatted(route);
+        JsonNode created = read(send(post(PLANS), session, input, "short-budget", 201));
+        String path = PLANS + "/" + created.path("requestId").asText();
+        JsonNode first = created.path("plan");
+        String originalId = first.path("planId").asText();
+        assertShortBreak(first, 30, 10);
+        assertTrue(first.at("/steps/0/latitude").asDouble() > 38.04);
+        assertTrue(first.path("totalMinutes").asInt() > 80);
+        assertEquals(originalId, read(send(post(PLANS), session, input, "short-budget", 201)).at("/plan/planId").asText());
+
+        JsonNode edited = read(send(patch(path), session, "{\"fatigueLevel\":\"MEDIUM\"," + route + "}", "keep-budget", 200));
+        assertEquals(30, edited.at("/conditions/extraBudgetMinutes").asInt());
+        assertShortBreak(edited.path("plan"), 30, 10);
+        JsonNode expanded = read(send(patch(path), session, "{\"extraBudgetMinutes\":60," + route + "}", "expand-budget", 200));
+        assertShortBreak(expanded.path("plan"), 60, 15);
+        JsonNode detail = read(send(get(path), session, "", null, 200));
+        assertEquals(60, detail.at("/conditions/extraBudgetMinutes").asInt());
+        assertShortBreak(detail.path("latestPlan"), 60, 15);
+        assertShortBreak(read(send(get(path + "/versions/" + originalId), session, "", null, 200)), 30, 10);
+
+        String chat = """
+                {"basePlanId":"%s","text":"1번 카페를 다른 카페로 바꿔줘",%s}
+                """.formatted(originalId, route);
+        JsonNode revised = read(send(post(path + "/messages"), session, chat, "chat-keep-budget", 200));
+        assertShortBreak(revised.path("plan"), 30, 10);
+        assertNotEquals(first.at("/steps/0/placeId"), revised.at("/plan/steps/0/placeId"));
+
+        JsonNode swapped = read(send(post(path + "/steps/1/swap"), session,
+                "{\"basePlanId\":\"" + originalId + "\"," + route + "}", "swap-keep-budget", 200));
+        assertShortBreak(swapped.path("plan"), 30, 10);
+        assertNotEquals(revised.at("/plan/steps/0/placeId"), swapped.at("/plan/steps/0/placeId"));
+
+        JsonNode empty = read(send(patch(path), session, "{\"preferredCategories\":[\"RESTAURANT\"]," + route + "}", "empty-budget", 200));
+        assertEquals("NO_MATCH", empty.path("outcome").asText());
+        assertEquals(swapped.at("/plan/planId"), read(send(get(path), session, "", null, 200)).at("/latestPlan/planId"));
+    }
+
+    private void assertShortBreak(JsonNode plan, int budget, int maxDetour) {
+        assertEquals(budget, plan.path("extraBudgetMinutes").asInt());
+        assertEquals(1, plan.path("steps").size());
+        JsonNode step = plan.at("/steps/0");
+        int stay = step.path("plannedStayMinutes").asInt();
+        int detour = plan.path("extraTravelMinutes").asInt();
+        assertTrue(stay >= 20 && stay % 5 == 0 && stay + detour <= budget);
+        assertTrue(detour >= 0 && detour <= maxDetour);
+        assertEquals(OffsetDateTime.parse(step.path("leaveAt").asText()).plusMinutes(plan.path("returnTravelMinutes").asInt()),
+                OffsetDateTime.parse(plan.path("estimatedHomeAt").asText()));
+    }
+
+    @Test
     void offersThreePersistedOptionsAndConfirmsTheUsersChoice() throws Exception {
         Session owner = signupAndLogin();
         JsonNode result = read(send(post(PLANS).param("optionCount", "3"), owner, CREATE, "options", 201));

@@ -2,4 +2,5 @@
 .env
 .env.*
 !.env.example
-/frontend/node_modules/.vite/
+node_modules/
+dist/

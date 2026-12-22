@@ -2,9 +2,11 @@ package com.bbatdaeri.backend.plan.dto;
 
 import com.bbatdaeri.backend.event.EventData.SessionInfo;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 public final class PlanDtos {
@@ -26,11 +28,14 @@ public final class PlanDtos {
                                Transport transport, @Schema(example = "120") Integer availableMinutes,
                                @Schema(example = "20000") Integer budgetLimitKrw,
                                @JsonInclude(JsonInclude.Include.NON_NULL) List<Category> preferredCategories,
-                               @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(minimum = "1", maximum = "2", example = "1") Integer maxStops) {}
+                               @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(minimum = "1", maximum = "2", example = "1") Integer maxStops,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(allowableValues = {"30", "60", "90"})
+                               Integer extraBudgetMinutes) {}
 
     public record Conditions(Fatigue fatigueLevel, String areaCode, OffsetDateTime visitAt,
                              Transport transport, Integer availableMinutes, Integer budgetLimitKrw,
-                             List<String> categories, Integer replaceStep, Integer maxStops, Category avoidCategory) {}
+                             List<String> categories, Integer replaceStep, Integer maxStops, Category avoidCategory,
+                             @JsonInclude(JsonInclude.Include.NON_NULL) Integer extraBudgetMinutes) {}
 
     public record MessageInput(@Schema(example = "토요일 오후 2시에 성수에서 전시랑 카페 가고 싶어") String text,
                                String basePlanId, Coordinate origin, Coordinate returnTo) {}
@@ -44,6 +49,11 @@ public final class PlanDtos {
                        String recommendationReason,
                        @JsonInclude(JsonInclude.Include.NON_NULL) SessionInfo eventSession,
                        @JsonInclude(JsonInclude.Include.NON_NULL) String imageUrl) {
+        @JsonProperty(value = "plannedStayMinutes", access = JsonProperty.Access.READ_ONLY)
+        public Long plannedStayMinutes() {
+            return arriveAt == null || leaveAt == null ? null : ChronoUnit.MINUTES.between(arriveAt, leaveAt);
+        }
+
         public Step(int stepNo, String placeId, String name, String category, double latitude, double longitude,
                     OffsetDateTime arriveAt, OffsetDateTime leaveAt, int travelMinutesFromPrevious,
                     String recommendationReason) {
@@ -59,7 +69,8 @@ public final class PlanDtos {
         }
     }
     public record Plan(String planId, String parentPlanId, String summary, int totalMinutes, Integer extraTravelMinutes,
-                       Integer returnTravelMinutes, OffsetDateTime estimatedHomeAt, Integer estimatedCostKrw, List<Step> steps) {}
+                       Integer returnTravelMinutes, OffsetDateTime estimatedHomeAt, Integer estimatedCostKrw, List<Step> steps,
+                       @JsonInclude(JsonInclude.Include.NON_NULL) Integer extraBudgetMinutes) {}
     public record WalkingLeg(String from, String to, int walkSeconds, int distanceMeters) {}
     public record WalkingPreview(Outcome outcome, String provider, List<Step> steps, List<WalkingLeg> legs,
                                  Integer totalWalkingSeconds, Integer directWalkingSeconds, Integer extraWalkingSeconds,

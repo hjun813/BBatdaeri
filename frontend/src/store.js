@@ -161,7 +161,9 @@ export function afterWorkInput(route, options, battery, transport) {
     fatigueLevel: fatigueForBattery(battery),
     ...route,
     transport,
-    availableMinutes: options.availableMin,
+    ...(options.extraBudgetMinutes == null
+      ? { availableMinutes: options.availableMin }
+      : { extraBudgetMinutes: options.extraBudgetMinutes }),
     visitAt: options.time ? options.time + ":00+09:00" : null,
     preferredCategories,
   };

@@ -67,7 +67,11 @@ class ChatAdvisor {
         ctx.put("mode", context.name());
         if (previous.areaCode() != null) ctx.put("currentAreaCode", previous.areaCode());
         if (previous.categories() != null && !previous.categories().isEmpty()) ctx.put("currentCategories", previous.categories());
-        if (previous.availableMinutes() != null) ctx.put("currentAvailableMinutes", previous.availableMinutes());
+        if (previous.extraBudgetMinutes() != null) {
+            ctx.put("currentExtraBudgetMinutes", previous.extraBudgetMinutes());
+        } else if (previous.availableMinutes() != null) {
+            ctx.put("currentAvailableMinutes", previous.availableMinutes());
+        }
         if (basePlan != null) {
             ctx.put("currentCourse", basePlan.steps().stream()
                     .map(st -> st.stepNo() + ". " + st.name() + "(" + st.category() + ")")
@@ -95,6 +99,7 @@ class ChatAdvisor {
                             - 코스 추천, 장소 추가/교체, 시간/동네 변경, "피곤한데 쉴 곳", "쇼핑하고 싶어" 등 장소를 찾아야 하는 요청은 반드시 "RECOMMEND"로 하세요.
                             - 식당이나 식사는 RESTAURANT, 카페·디저트·베이커리는 CAFE입니다. "음식점 - 카페 코스"는 ["RESTAURANT","CAFE"]이며, FOOD는 세부 유형이 지정되지 않은 경우에 사용하세요.
                             - 사용자가 "한적하고 힙한 동네"처럼 추상적으로 말하면 어울리는 실제 서울 동네(예: 성수, 연남, 서촌 등)를 areaHint에 추론해 넣으세요.
+                            - currentExtraBudgetMinutes가 있으면 직행 귀가 외에 더 쓸 수 있는 시간입니다. 한 곳만 추천하고 availableMinutes는 null로 두세요.
                             """),
                     Map.of("role", "user", "content", json.writeValueAsString(ctx)));
             String raw = callLlm(messages);
@@ -156,7 +161,11 @@ class ChatAdvisor {
         if (conditions.fatigueLevel() != null) {
             input.put("fatigue", conditions.fatigueLevel().name());
         }
-        input.put("availableMinutes", conditions.availableMinutes());
+        if (conditions.extraBudgetMinutes() != null) {
+            input.put("extraBudgetMinutes", conditions.extraBudgetMinutes());
+        } else {
+            input.put("availableMinutes", conditions.availableMinutes());
+        }
         input.put("options", candidates);
 
         try {
@@ -172,6 +181,7 @@ class ChatAdvisor {
                                - 이어서 코스 흐름(예: "먼저 A에서 ~하고, 이어서 B로 이동해 ~")을 자연스럽게 1~2문장으로 설명
                                - 마지막에 자연스러운 다음 제안 한 마디 (예: "원하시면 카페를 추가하거나 시간대를 조정해 드릴게요!")
                                - 만약 후보가 사용자 요구와 일부 다르면 솔직하게 이유를 말하고 대안을 제시하세요.
+                               - extraBudgetMinutes가 있으면 직행 귀가 외에 더 쓸 수 있는 시간이고 totalMinutes는 출발부터 귀가까지 걸리는 시간입니다. 시간 한도를 늘리거나 방문 장소를 추가했다고 말하지 마세요.
                             반드시 아래 JSON 형식만 출력하세요 (코드블록/설명 금지):
                             {"optionIndex": 0, "reply": "..."}
                             """),

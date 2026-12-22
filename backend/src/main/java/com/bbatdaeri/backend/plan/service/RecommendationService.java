@@ -65,6 +65,9 @@ public class RecommendationService {
 
     private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
                                  int limit, boolean diversify, Set<String> recentPlaceIds, Set<String> shownPlaces) {
+        if (conditions.extraBudgetMinutes() != null) {
+            return recommendShortBreak(conditions, origin, returnTo, base, limit, shownPlaces);
+        }
         int defaultStops = preferredStops(conditions.fatigueLevel());
         if (conditions.categories() != null && conditions.categories().size() >= 2) {
             defaultStops = Math.max(defaultStops, conditions.categories().size());
@@ -162,6 +165,83 @@ public class RecommendationService {
             return distinctOptions(options, byDemoCount, rank, limit, recentPlaceIds, mixedAfterWork);
         }
         return options.stream().sorted(byDemoCount.thenComparing(rank)).limit(limit).toList();
+    }
+
+    private List<Plan> recommendShortBreak(Conditions conditions, Coordinate origin, Coordinate home, Plan base,
+                                           int limit, Set<String> shownPlaces) {
+        if (conditions.categories().size() != 1) {
+            return List.of();
+        }
+        String category = conditions.categories().getFirst();
+        Stay stay = switch (category) {
+            case "CAFE" -> new Stay("CAFE", 20, 45);
+            case "OUTDOOR" -> new Stay("OUTDOOR", 15, 25);
+            case "RESTAURANT", "FOOD" -> new Stay("RESTAURANT", 25, 45);
+            default -> null;
+        };
+        if (stay == null) {
+            return List.of();
+        }
+        int budget = conditions.extraBudgetMinutes();
+        double radius = budget == 30 ? 0.8 : budget == 60 ? 1.2 : 2.0;
+        Set<String> excluded = new HashSet<>(shownPlaces);
+        if (base != null && conditions.replaceStep() != null) {
+            excluded.add(base.steps().getFirst().placeId());
+        }
+        Map<String, Candidate> candidates = new LinkedHashMap<>();
+        for (Coordinate anchor : List.of(origin, home)) {
+            for (Candidate place : plans.candidates(conditions.areaCode(), anchor.latitude(), anchor.longitude(),
+                    List.of(stay.category()), conditions.avoidCategory(), excluded)) {
+                if (!"DEMO".equals(place.sourceType()) && distance(anchor, coordinate(place)) <= radius) {
+                    candidates.putIfAbsent(place.placeId(), place);
+                }
+            }
+        }
+        var start = conditions.visitAt().atZoneSameInstant(LOCAL_ZONE).toOffsetDateTime();
+        int direct = estimate(origin, home, conditions.transport());
+        List<Plan> options = new ArrayList<>();
+        for (Candidate place : candidates.values()) {
+            Coordinate point = coordinate(place);
+            int outbound = estimate(origin, point, conditions.transport());
+            int inbound = estimate(point, home, conditions.transport());
+            int detour = Math.max(0, outbound + inbound - direct);
+            if (detour > maxDetourMinutes(budget)) {
+                continue;
+            }
+            int minutes = Math.floorDiv(Math.min(stay.defaultMinutes(), budget - detour), 5) * 5;
+            if (minutes < stay.minimumMinutes()) {
+                continue;
+            }
+            var arriveAt = start.plusMinutes(outbound);
+            var hours = places.findHours(place.placeId());
+            var leaving = arriveAt.plusMinutes(minutes);
+            var open = availability(hours, arriveAt, leaving);
+            while (open == Availability.CLOSED && minutes > stay.minimumMinutes()) {
+                minutes -= 5;
+                leaving = arriveAt.plusMinutes(minutes);
+                open = availability(hours, arriveAt, leaving);
+            }
+            if (open == Availability.CLOSED) {
+                continue;
+            }
+            String reason = outbound <= inbound ? "출발지에서 약 " + outbound + "분 거리예요."
+                    : "이곳에서 집까지 약 " + inbound + "분 걸려요.";
+            if (open == Availability.UNKNOWN) {
+                reason += " 방문 전 운영시간을 확인해 주세요.";
+            }
+            var step = new Step(1, place.placeId(), place.name(), stay.category(), place.latitude(), place.longitude(),
+                    arriveAt, leaving, outbound, reason);
+            options.add(new Plan(UUID.randomUUID().toString(), base == null ? null : base.planId(), place.name(),
+                    outbound + minutes + inbound, detour, inbound, leaving.plusMinutes(inbound), null, List.of(step), budget));
+        }
+        return options.stream().sorted(Comparator.comparingInt(Plan::extraTravelMinutes)
+                .thenComparingInt(Plan::totalMinutes)).limit(limit).toList();
+    }
+
+    private record Stay(String category, int minimumMinutes, int defaultMinutes) {}
+
+    private int maxDetourMinutes(int budget) {
+        return budget == 30 ? 10 : budget == 60 ? 15 : 25;
     }
 
     private void buildMultiStopRoutes(List<Plan> options, List<Visit> nearby, int targetStops,
@@ -323,12 +403,20 @@ public class RecommendationService {
         var lastLeg = cachedLeg(previous, home, cache);
         var homeAt = clock.plusSeconds(lastLeg.seconds());
         int total = Math.toIntExact(Math.ceilDiv(ChronoUnit.SECONDS.between(start, homeAt), 60));
-        if (total > conditions.availableMinutes()) {
+        if (conditions.extraBudgetMinutes() == null && total > conditions.availableMinutes()) {
             return null;
         }
         legs.add(new WalkingLeg(previousName, "집", lastLeg.seconds(), lastLeg.meters()));
         int walkingSeconds = legs.stream().mapToInt(WalkingLeg::walkSeconds).sum();
         int directSeconds = cachedLeg(origin, home, cache).seconds();
+        if (conditions.extraBudgetMinutes() != null) {
+            int budget = conditions.extraBudgetMinutes();
+            int detour = Math.max(0, walkingSeconds - directSeconds);
+            long visitSeconds = ChronoUnit.SECONDS.between(start, homeAt) - walkingSeconds;
+            if (detour > maxDetourMinutes(budget) * 60 || detour + visitSeconds > budget * 60L) {
+                return null;
+            }
+        }
         return new WalkingPreview(Outcome.PLAN_READY, "TMAP", List.copyOf(steps), List.copyOf(legs),
                 walkingSeconds, directSeconds, walkingSeconds - directSeconds, total, homeAt);
     }
@@ -445,7 +533,7 @@ public class RecommendationService {
             summary = summary.substring(0, summary.offsetByCodePoints(0, Math.min(140, summary.codePointCount(0, summary.length()))));
         }
         options.add(new Plan(UUID.randomUUID().toString(), base == null ? null : base.planId(), summary,
-                total, extra, homeTravel, homeAt, null, List.copyOf(steps)));
+                total, extra, homeTravel, homeAt, null, List.copyOf(steps), null));
     }
 
     private String buildRecommendationReason(Candidate place, int travelMin, boolean firstStop, Fatigue fatigue) {
