@@ -7,9 +7,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+
+import java.util.concurrent.CompletableFuture;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -44,21 +48,26 @@ class ScheduledImports {
         events.curated();
     }
 
-    @Scheduled(initialDelay = 3000)
+    @EventListener(ApplicationReadyEvent.class)
     void initialBootstrap() {
-        try {
-            events.kopisIfConfigured();
-        } catch (Exception e) {
-            log.warn("초기 KOPIS 공연 수집 중 오류: {}", e.getMessage());
-        }
-        try {
-            long existing = placeMapper.countActiveNonEventPlaces();
-            if (importOnStartup || existing < 50) {
-                log.info("초기 장소 데이터({})가 부족하여 TourAPI 수집을 시작합니다.", existing);
-                tour.runIfConfigured();
+        CompletableFuture.runAsync(() -> {
+            try {
+                long existing = placeMapper.countActiveNonEventPlaces();
+                log.info("초기 장소 데이터 확인: {}건 (importOnStartup={})", existing, importOnStartup);
+                if (importOnStartup || existing < 50) {
+                    log.info("TourAPI 초기 장소 수집을 시작합니다.");
+                    tour.runIfConfigured();
+                }
+            } catch (Exception e) {
+                log.warn("초기 TourAPI 장소 수집 중 오류: {}", e.getMessage());
             }
-        } catch (Exception e) {
-            log.warn("초기 TourAPI 장소 수집 중 오류: {}", e.getMessage());
-        }
+        });
+        CompletableFuture.runAsync(() -> {
+            try {
+                events.kopisIfConfigured();
+            } catch (Exception e) {
+                log.warn("초기 KOPIS 공연 수집 중 오류: {}", e.getMessage());
+            }
+        });
     }
 }
