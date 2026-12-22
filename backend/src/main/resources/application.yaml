@@ -1,6 +1,7 @@
 server:
   address: ${BBATDAERI_SERVER_ADDRESS:127.0.0.1}
-  port: ${BBATDAERI_PORT:8080}
+  port: ${PORT:${BBATDAERI_PORT:8080}}
+  forward-headers-strategy: framework
 
 spring:
   application:
@@ -29,6 +30,7 @@ management:
       show-details: never
 
 bbatdaeri:
+  allowed-origins: ${BBATDAERI_ALLOWED_ORIGINS:}
   chat:
     endpoint: ${BBATDAERI_CHAT_ENDPOINT:}
     model: ${BBATDAERI_CHAT_MODEL:}

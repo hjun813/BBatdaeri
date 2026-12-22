@@ -7,9 +7,14 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 
 @RestController
@@ -18,10 +23,18 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
     private final AuthService auth;
     private final RefreshCookie cookies;
+    private final Set<String> allowedOrigins;
 
-    public AuthController(AuthService auth, RefreshCookie cookies) {
+    public AuthController(AuthService auth, RefreshCookie cookies,
+                          @Value("${bbatdaeri.allowed-origins:}") String allowedOrigins) {
         this.auth = auth;
         this.cookies = cookies;
+        this.allowedOrigins = Arrays.stream(allowedOrigins.split(","))
+                .map(String::trim)
+                .map(s -> s.endsWith("/") ? s.substring(0, s.length() - 1) : s)
+                .filter(s -> !s.isEmpty())
+                .map(String::toLowerCase)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @PostMapping("/signup")
@@ -62,9 +75,16 @@ public class AuthController {
 
     private void checkOrigin(HttpServletRequest request) {
         String origin = request.getHeader("Origin");
+        if (origin == null) {
+            return;
+        }
+        String normalizedOrigin = origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
+        if (allowedOrigins.contains(normalizedOrigin.toLowerCase())) {
+            return;
+        }
         String requestUrl = request.getRequestURL().toString();
         String expected = requestUrl.substring(0, requestUrl.length() - request.getRequestURI().length());
-        if (origin != null && !expected.equalsIgnoreCase(origin)) {
+        if (!expected.equalsIgnoreCase(normalizedOrigin)) {
             throw ApiException.invalid("현재 사이트에서만 인증 요청을 보낼 수 있습니다.");
         }
     }
