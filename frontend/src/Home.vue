@@ -7,6 +7,7 @@ import {
   batteryTone,
   clock,
   shortStation,
+  stationDisplayName,
   formatDuration,
   lineColor,
   resolveTrip,
@@ -137,13 +138,6 @@ const batteryStatusBadge = computed(() => {
   if (s.battery < 80) return { text: "보통", warn: false, tone: "mid" };
   return { text: "여유", warn: false, tone: "high" };
 });
-
-function stationLabel(name) {
-  if (commute.value?.isPlace) return name;
-  if (!name) return "";
-  const clean = shortStation(name);
-  return clean.endsWith("역") ? clean : clean + "역";
-}
 
 const brokenStepImages = ref({});
 
@@ -413,7 +407,7 @@ function retryWithMoreTime() {
                     :aria-checked="source === 'commute'"
                     @click="source = 'commute'"
                   >
-                    {{ commute.isPlace ? commute.workStation.name : stationLabel(commute.workStation.name) }}
+                    {{ commute.isPlace ? commute.workStation.name : stationDisplayName(commute.workStation.name) }}
                   </button>
                   <button
                     type="button"
