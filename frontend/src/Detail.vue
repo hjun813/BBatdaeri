@@ -723,7 +723,7 @@ onMounted(() =>
         </button>
 
         <section
-          v-if="afterWork && detail.state === 'CONFIRMED'"
+          v-if="detail.state === 'CONFIRMED'"
           class="card confirmed-status-card"
           aria-label="확정된 일정"
         >
@@ -753,7 +753,7 @@ onMounted(() =>
         </section>
 
         <form
-          v-if="afterWork && detail.state === 'COMPLETED'"
+          v-if="detail.state === 'COMPLETED'"
           class="card feedback-card-rich"
           @submit.prevent="saveReview"
         >
@@ -799,7 +799,7 @@ onMounted(() =>
             maxlength="500"
             class="feedback-memo-input"
             aria-label="한 줄 후기"
-            placeholder="오늘 퇴근길은 어땠나요? 한 줄 후기 (선택)"
+            :placeholder="afterWork ? '오늘 퇴근길은 어땠나요? 한 줄 후기 (선택)' : '이번 코스는 어땠나요? 한 줄 후기 (선택)'"
           />
           <div class="feedback-actions">
             <button class="primary full" :disabled="busy">

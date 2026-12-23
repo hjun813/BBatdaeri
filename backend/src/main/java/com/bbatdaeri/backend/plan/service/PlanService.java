@@ -531,7 +531,7 @@ public class PlanService {
 
     @Transactional
     public StateResult confirm(String userId, String id, ConfirmInput input) {
-        requireAfterWork(owned(userId, id, true));
+        owned(userId, id, true);
         Plan selected = requirePlan(id, input.planId());
         var existing = mapper.confirmation(id);
         boolean alreadyConfirmed = existing != null && existing.planId().equals(input.planId());
@@ -585,7 +585,7 @@ public class PlanService {
 
     @Transactional
     public StateResult complete(String userId, String id, CompleteInput input) {
-        requireAfterWork(owned(userId, id, true));
+        owned(userId, id, true);
         if (input.planId() == null || input.planId().isBlank()) {
             throw ApiException.invalid("planId가 필요합니다.");
         }
@@ -797,7 +797,7 @@ public class PlanService {
     }
 
     private void completedRequest(String user, String id, boolean lock) {
-        requireAfterWork(owned(user, id, lock));
+        owned(user, id, lock);
         if (state(mapper.confirmation(id)) != State.COMPLETED) {
             throw conflict("완료한 코스에 피드백을 남길 수 있습니다.");
         }
