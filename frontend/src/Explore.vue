@@ -437,7 +437,9 @@ async function loadPreviewEvents() {
 async function loadEventSessions() {
   selectedDate.value = day.value;
   eventItems.value = [];
-  if (!s.user) return;
+  // 영화는 MovieGuide에서만 표시해 KOFA 회차 중복을 방지한다.
+  // if (!s.user) return; // 영화·공연 모두 DB 회차를 조회할 때 사용
+  if (!s.user || eventKind.value !== "PERFORMANCE") return;
   eventItems.value = await s.api(
     "/event-sessions?" +
       new URLSearchParams({ date: day.value, kind: eventKind.value }),
@@ -623,7 +625,7 @@ watch(
           해당 날짜에 확인된 회차가 없습니다.
         </p>
 
-        <div v-if="eventItems.length" class="insp-event-list">
+        <div v-if="eventKind === 'PERFORMANCE' && eventItems.length" class="insp-event-list">
           <EventListCard
             v-for="item in eventItems"
             :key="item.session.sessionId"
