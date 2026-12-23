@@ -110,13 +110,15 @@ public class PlanService {
             Conditions conditions = weekend
                     ? new Conditions(null, null, null, Transport.WALK, 240, null, List.of(), null, null, null, null)
                     : afterWork(input, null, route);
+            Set<String> excludedPlaces = sanitizeExcluded(input.excludePlaceIds());
             List<Plan> options = weekend ? List.of()
                     : recommendations.recommendAfterWorkOptions(
                             conditions,
                             route.origin(),
                             route.returnTo(),
                             optionCount,
-                            optionCount > 1 ? new HashSet<>(mapper.recentPlaceIds(session.userId(), 7)) : Set.of());
+                            optionCount > 1 ? new HashSet<>(mapper.recentPlaceIds(session.userId(), 7)) : Set.of(),
+                            excludedPlaces);
             Plan plan = first(options);
             Outcome result = weekend ? Outcome.AWAITING_MESSAGE : outcome(plan);
             String id = UUID.randomUUID().toString();
@@ -132,6 +134,22 @@ public class PlanService {
     }
 
     private record CreateOptions(RequestInput input, int optionCount) {}
+
+    private Set<String> sanitizeExcluded(List<String> excludePlaceIds) {
+        if (excludePlaceIds == null || excludePlaceIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> result = new HashSet<>();
+        for (String id : excludePlaceIds) {
+            if (id != null && !id.isBlank()) {
+                result.add(id.strip());
+                if (result.size() >= 200) {
+                    break;
+                }
+            }
+        }
+        return result;
+    }
 
     public WalkingPreview walkingPreview(String userId, RequestInput input) {
         if (input.contextType() != Context.AFTER_WORK || (input.transport() != null && input.transport() != Transport.WALK)) {
@@ -429,9 +447,19 @@ public class PlanService {
                     "바꿀 장소 유형, 방문 시간, 가용 시간이나 이동수단을 알려 주세요.", List.of("preference"), null);
         }
         boolean weekend = row.contextType() == Context.WEEKEND;
+        String requiredPlaceId = input.includePlaceId() == null || input.includePlaceId().isBlank()
+                ? null : input.includePlaceId().strip();
+        if (requiredPlaceId != null && weekend) {
+            String requiredArea = mapper.placeAreaCode(requiredPlaceId);
+            if (requiredArea != null && !requiredArea.isBlank()) {
+                next = new Conditions(next.fatigueLevel(), requiredArea, next.visitAt(),
+                        next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
+                        next.categories(), next.replaceStep(), next.maxStops(), next.avoidCategory(), next.extraBudgetMinutes());
+            }
+        }
         Plan basePlan = base;
         List<Plan> options = recommendations.recommend(next, weekend ? null : route.origin(),
-                weekend ? null : route.returnTo(), base);
+                weekend ? null : route.returnTo(), base, requiredPlaceId);
         if (options.isEmpty() && next.extraBudgetMinutes() == null && next.categories() != null && !next.categories().isEmpty()
                 && !next.categories().contains(Category.CAFE.name())
                 && !next.categories().contains(Category.RESTAURANT.name())) {
@@ -439,7 +467,7 @@ public class PlanService {
                     next.transport(), next.availableMinutes(), next.budgetLimitKrw(),
                     List.of(), next.replaceStep(), next.maxStops(), next.avoidCategory(), null);
             options = recommendations.recommend(relaxed, weekend ? null : route.origin(),
-                    weekend ? null : route.returnTo(), base);
+                    weekend ? null : route.returnTo(), base, requiredPlaceId);
             if (!options.isEmpty()) {
                 next = relaxed;
             }

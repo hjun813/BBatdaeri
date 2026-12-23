@@ -198,7 +198,7 @@ public interface PlanMapper {
                     * POW(COS(RADIANS(#{lat})), 2), place_id
             </if>
             <if test="lat == null">ORDER BY place_id</if>
-            LIMIT 24
+            LIMIT 48
             </script>
             """)
     List<Candidate> candidates(@Param("area") String area, @Param("lat") Double latitude, @Param("lon") Double longitude,
@@ -207,6 +207,9 @@ public interface PlanMapper {
 
     @Select("SELECT place_id, name, category, latitude, longitude, expected_stay_min, source_type, food_type, image_url FROM places WHERE place_id = #{id} AND is_active = TRUE AND source_type NOT LIKE 'KAKAO%'")
     Candidate candidate(String id);
+
+    @Select("SELECT area_code FROM places WHERE place_id = #{id} AND is_active = TRUE")
+    String placeAreaCode(String id);
 
     @Select("""
             SELECT fingerprint, response_json FROM api_idempotency

@@ -30,7 +30,16 @@ public final class PlanDtos {
                                @JsonInclude(JsonInclude.Include.NON_NULL) List<Category> preferredCategories,
                                @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(minimum = "1", maximum = "2", example = "1") Integer maxStops,
                                @JsonInclude(JsonInclude.Include.NON_NULL) @Schema(allowableValues = {"30", "60", "90"})
-                               Integer extraBudgetMinutes) {}
+                               Integer extraBudgetMinutes,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) List<String> excludePlaceIds) {
+        public RequestInput(Context contextType, Fatigue fatigueLevel, Coordinate origin, Coordinate returnTo,
+                            OffsetDateTime visitAt, Transport transport, Integer availableMinutes,
+                            Integer budgetLimitKrw, List<Category> preferredCategories, Integer maxStops,
+                            Integer extraBudgetMinutes) {
+            this(contextType, fatigueLevel, origin, returnTo, visitAt, transport, availableMinutes,
+                    budgetLimitKrw, preferredCategories, maxStops, extraBudgetMinutes, null);
+        }
+    }
 
     public record Conditions(Fatigue fatigueLevel, String areaCode, OffsetDateTime visitAt,
                              Transport transport, Integer availableMinutes, Integer budgetLimitKrw,
@@ -38,7 +47,12 @@ public final class PlanDtos {
                              @JsonInclude(JsonInclude.Include.NON_NULL) Integer extraBudgetMinutes) {}
 
     public record MessageInput(@Schema(example = "토요일 오후 2시에 성수에서 전시랑 카페 가고 싶어") String text,
-                               String basePlanId, Coordinate origin, Coordinate returnTo) {}
+                               String basePlanId, Coordinate origin, Coordinate returnTo,
+                               @JsonInclude(JsonInclude.Include.NON_NULL) String includePlaceId) {
+        public MessageInput(String text, String basePlanId, Coordinate origin, Coordinate returnTo) {
+            this(text, basePlanId, origin, returnTo, null);
+        }
+    }
     public record ConfirmInput(String planId, String expectedPlanId) {}
     public record CompleteInput(String planId) {}
     public record FeedbackInput(@Schema(example = "5") Integer satisfaction,
