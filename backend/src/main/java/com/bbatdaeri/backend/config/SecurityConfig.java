@@ -45,7 +45,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(requests -> requests.requestMatchers(PUBLIC_AUTH).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/places", "/api/v1/movie-guide").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/places", "/api/v1/places/region", "/api/v1/movie-guide").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/routes/path").permitAll()
                         .requestMatchers("/actuator/health", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
                         .permitAll().anyRequest().authenticated())

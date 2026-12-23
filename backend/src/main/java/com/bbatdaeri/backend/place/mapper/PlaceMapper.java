@@ -30,26 +30,73 @@ public interface PlaceMapper {
 
     @Select("""
             <script>
-            SELECT place_id, name, category, food_type, area_code, latitude, longitude, expected_stay_min, image_url
-            FROM places
-            WHERE is_active = TRUE
+            SELECT p.place_id, p.name, p.category, p.food_type, p.area_code,
+                   p.latitude, p.longitude, p.expected_stay_min, p.image_url,
+                   tr.province_name, tr.district_name
+            FROM places p
+            LEFT JOIN tour_regions tr ON tr.area_code = p.area_code
+            WHERE p.is_active = TRUE
             <if test="category != null and category != ''">
-              AND (category = #{category} OR food_type = #{category})
+              AND (p.category = #{category} OR p.food_type = #{category})
             </if>
             <if test="areaCode != null and areaCode != ''">
-              AND area_code = #{areaCode}
+              AND p.area_code = #{areaCode}
+            </if>
+            <if test="(areaCode == null or areaCode == '') and areaPrefix != null and areaPrefix != ''">
+              <choose>
+                <when test="areaPrefix == 'KR_11'">
+                  AND (p.area_code LIKE 'KR_11%' OR p.area_code LIKE 'SEOUL_%')
+                </when>
+                <otherwise>
+                  AND p.area_code LIKE CONCAT(#{areaPrefix}, '%')
+                </otherwise>
+              </choose>
             </if>
             <if test="query != null and query != ''">
-              AND (name LIKE CONCAT('%', #{query}, '%') OR area_code LIKE CONCAT('%', #{query}, '%'))
+              AND (p.name LIKE CONCAT('%', #{query}, '%')
+                   OR p.area_code LIKE CONCAT('%', #{query}, '%')
+                   OR tr.province_name LIKE CONCAT('%', #{query}, '%')
+                   OR tr.district_name LIKE CONCAT('%', #{query}, '%'))
             </if>
-            ORDER BY (image_url IS NULL) ASC, (source_type = 'DEMO') ASC, verified_at DESC, place_id ASC
+            <choose>
+              <when test="lat != null and lng != null">
+                ORDER BY (p.image_url IS NULL) ASC,
+                         (p.source_type = 'DEMO') ASC,
+                         POW(p.latitude - #{lat}, 2)
+                           + POW((p.longitude - #{lng}) * COS(RADIANS(#{lat})), 2) ASC,
+                         p.place_id ASC
+              </when>
+              <otherwise>
+                ORDER BY (p.image_url IS NULL) ASC, (p.source_type = 'DEMO') ASC, p.verified_at DESC, p.place_id ASC
+              </otherwise>
+            </choose>
             LIMIT #{limit}
             </script>
             """)
     List<PlaceSummaryResponse> searchPlaces(@Param("category") String category,
                                             @Param("areaCode") String areaCode,
+                                            @Param("areaPrefix") String areaPrefix,
                                             @Param("query") String query,
+                                            @Param("lat") Double lat,
+                                            @Param("lng") Double lng,
                                             @Param("limit") int limit);
+
+    @Select("""
+            SELECT p.area_code, tr.province_name, tr.district_name
+            FROM places p
+            LEFT JOIN tour_regions tr ON tr.area_code = p.area_code
+            WHERE p.is_active = TRUE
+              AND p.area_code IS NOT NULL AND p.area_code <> ''
+              AND p.latitude BETWEEN #{lat} - 0.35 AND #{lat} + 0.35
+              AND p.longitude BETWEEN #{lng} - 0.35 AND #{lng} + 0.35
+            ORDER BY POW(p.latitude - #{lat}, 2)
+                     + POW((p.longitude - #{lng}) * COS(RADIANS(#{lat})), 2) ASC,
+                     p.place_id ASC
+            LIMIT 1
+            """)
+    RegionRow findNearestRegion(@Param("lat") double lat, @Param("lng") double lng);
+
+    record RegionRow(String areaCode, String provinceName, String districtName) {}
 
     @Select("SELECT COUNT(*) FROM places WHERE is_active = TRUE AND LEFT(source_type, 6) <> 'EVENT_'")
     long countActiveNonEventPlaces();

@@ -28,6 +28,7 @@ const searchQuery = ref("");
 const activeTab = ref("ALL");
 const corridorOnly = ref(false);
 const brokenPlaces = ref({});
+const userRegion = ref(null);
 
 // Favorites persisted in localStorage
 const SAVED_KEY = "bbattery_saved_places_v1";
@@ -119,9 +120,9 @@ const areaByKeyword = {
   역삼: "KR_11680",
   삼성: "KR_11680",
   선릉: "KR_11680",
-  성수: "KR_11200",
-  성동: "KR_11200",
-  왕십리: "KR_11200",
+  성수: "SEOUL_SEONGDONG",
+  성동: "SEOUL_SEONGDONG",
+  왕십리: "SEOUL_SEONGDONG",
   종로: "KR_11110",
   광화문: "KR_11110",
   혜화: "KR_11110",
@@ -143,6 +144,64 @@ const areaByKeyword = {
   영등포: "KR_11560",
 };
 
+const PROVINCE_SHORT = {
+  서울특별시: "서울",
+  부산광역시: "부산",
+  대구광역시: "대구",
+  인천광역시: "인천",
+  광주광역시: "광주",
+  대전광역시: "대전",
+  울산광역시: "울산",
+  세종특별자치시: "세종",
+  경기도: "경기",
+  강원특별자치도: "강원",
+  충청북도: "충북",
+  충청남도: "충남",
+  전북특별자치도: "전북",
+  전라남도: "전남",
+  전남광주통합특별시: "전남",
+  경상북도: "경북",
+  경상남도: "경남",
+  제주특별자치도: "제주",
+};
+
+function shortProvince(name) {
+  if (!name) return "";
+  return (
+    PROVINCE_SHORT[name] ||
+    name.replace(/(통합특별시|특별자치시|특별자치도|특별시|광역시|도)$/, "")
+  );
+}
+
+function areaName(code) {
+  if (!code) return "내 주변";
+  return areaLabels[code] || code.replace(/^SEOUL_/, "서울 ");
+}
+
+function placeLocationText(place) {
+  if (!place) return "";
+  const prov = shortProvince(place.provinceName);
+  const label = areaLabels[place.areaCode] || place.districtName;
+  if (label && prov) return `${label}, ${prov}`;
+  if (label) return label;
+  if (prov) return prov;
+  return areaName(place.areaCode);
+}
+
+const userRegionLabel = computed(() => {
+  const r = userRegion.value;
+  if (!r) return "";
+  const prov = shortProvince(r.provinceName);
+  const dist = areaLabels[r.areaCode] || r.districtName;
+  if (prov && dist) return `${prov} ${dist}`;
+  return dist || prov || "";
+});
+
+const userProvinceLabel = computed(() => {
+  const prov = shortProvince(userRegion.value?.provinceName);
+  return prov || "서울";
+});
+
 function markPlaceImageBroken(id) {
   brokenPlaces.value = { ...brokenPlaces.value, [id]: true };
 }
@@ -163,11 +222,6 @@ function placeImage(place) {
     return "/images/bookshop.webp";
   }
   return "/images/culture.webp";
-}
-
-function areaName(code) {
-  if (!code) return "서울";
-  return areaLabels[code] || code.replace(/^SEOUL_/, "서울 ");
 }
 
 function distanceKm(lat1, lng1, lat2, lng2) {
@@ -199,8 +253,6 @@ function pointToSegmentKm(pLat, pLng, aLat, aLng, bLat, bLng) {
 
 const filteredPlaces = computed(() => {
   const raw = searchQuery.value.trim().toLowerCase();
-  const q = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
-  const isAreaSearch = q && Object.keys(areaByKeyword).some((k) => q.includes(k));
   const work = s.commute?.workStation;
   const home = s.commute?.homeStation;
 
@@ -210,13 +262,8 @@ const filteredPlaces = computed(() => {
       activeTab.value === "EVENTS" ||
       p.category === activeTab.value ||
       p.foodType === activeTab.value;
-    const matchQuery =
-      !q ||
-      isAreaSearch ||
-      p.name.toLowerCase().includes(q) ||
-      areaName(p.areaCode).toLowerCase().includes(q);
-    if (!matchTab || !matchQuery) return false;
-    if (corridorOnly.value && !q && work && home) {
+    if (!matchTab) return false;
+    if (corridorOnly.value && !raw && work && home) {
       const d = pointToSegmentKm(
         Number(p.latitude),
         Number(p.longitude),
@@ -236,7 +283,12 @@ const sectionTitle = computed(() => {
     return `'${searchQuery.value.trim()}' 검색 결과`;
   }
   const found = exploreTabs.find((t) => t.key === activeTab.value);
-  return activeTab.value === "ALL" ? "추천 충전 스팟" : found?.label || "추천 장소";
+  if (activeTab.value === "ALL") {
+    return userRegionLabel.value
+      ? `${userRegionLabel.value} 주변 추천 충전 스팟`
+      : "추천 충전 스팟";
+  }
+  return found?.label || "추천 장소";
 });
 
 const groupedPreviewEvents = computed(() => {
@@ -267,12 +319,45 @@ const groupedPreviewEvents = computed(() => {
     .slice(0, 5);
 });
 
+function commuteAnchor() {
+  const work = s.commute?.workStation;
+  if (work && Number.isFinite(work.latitude) && Number.isFinite(work.longitude)) {
+    return work;
+  }
+  const home = s.commute?.homeStation;
+  if (home && Number.isFinite(home.latitude) && Number.isFinite(home.longitude)) {
+    return home;
+  }
+  return null;
+}
+
+async function resolveUserRegion() {
+  const anchor = commuteAnchor();
+  if (!anchor) {
+    userRegion.value = null;
+    return null;
+  }
+  try {
+    const params = new URLSearchParams({
+      lat: String(anchor.latitude),
+      lng: String(anchor.longitude),
+    });
+    const region = await s.api("/places/region?" + params.toString());
+    userRegion.value = region || null;
+    return userRegion.value;
+  } catch {
+    userRegion.value = null;
+    return null;
+  }
+}
+
 let searchTimer;
 async function loadPlaces(keyword = "") {
   placesLoading.value = true;
   try {
     const raw = keyword.trim();
     const clean = raw.length > 2 && raw.endsWith("역") ? raw.slice(0, -1) : raw;
+    const anchor = commuteAnchor();
     if (clean) {
       const params = new URLSearchParams({ limit: "60" });
       const matchedArea = Object.entries(areaByKeyword).find(([k]) => clean.includes(k));
@@ -281,20 +366,36 @@ async function loadPlaces(keyword = "") {
       } else {
         params.set("query", clean);
       }
+      if (anchor) {
+        params.set("lat", String(anchor.latitude));
+        params.set("lng", String(anchor.longitude));
+      }
       const data = await s.api("/places?" + params.toString());
       places.value = Array.isArray(data) ? data : [];
     } else {
-      const workName = s.commute?.workStation?.name || "";
-      const workArea = Object.entries(areaByKeyword).find(([k]) => workName.includes(k))?.[1];
-      const queries = [
-        "/places?category=FOOD&query=KR_11&limit=40",
-        "/places?category=CULTURE&query=KR_11&limit=30",
-        "/places?category=SHOPPING&query=KR_11&limit=25",
-        "/places?category=OUTDOOR&query=KR_11&limit=20",
-      ];
-      if (workArea) {
-        queries.unshift(`/places?category=FOOD&areaCode=${workArea}&limit=20`);
+      const regionPrefix = userRegion.value?.areaPrefix || "KR_11";
+      const regionArea =
+        userRegion.value?.areaCode ||
+        Object.entries(areaByKeyword).find(([k]) =>
+          (s.commute?.workStation?.name || "").includes(k),
+        )?.[1] ||
+        null;
+      const coordQuery = anchor
+        ? `&lat=${encodeURIComponent(anchor.latitude)}&lng=${encodeURIComponent(anchor.longitude)}`
+        : "";
+      const queries = [];
+      if (regionArea) {
+        queries.push(`/places?category=FOOD&areaCode=${regionArea}${coordQuery}&limit=25`);
+        queries.push(`/places?category=CULTURE&areaCode=${regionArea}${coordQuery}&limit=15`);
+        queries.push(`/places?category=SHOPPING&areaCode=${regionArea}${coordQuery}&limit=15`);
+        queries.push(`/places?category=OUTDOOR&areaCode=${regionArea}${coordQuery}&limit=15`);
       }
+      queries.push(
+        `/places?category=FOOD&areaPrefix=${regionPrefix}${coordQuery}&limit=40`,
+        `/places?category=CULTURE&areaPrefix=${regionPrefix}${coordQuery}&limit=30`,
+        `/places?category=SHOPPING&areaPrefix=${regionPrefix}${coordQuery}&limit=25`,
+        `/places?category=OUTDOOR&areaPrefix=${regionPrefix}${coordQuery}&limit=20`,
+      );
       const settled = await Promise.allSettled(queries.map((url) => s.api(url)));
       const dedup = new Map();
       for (const res of settled) {
@@ -360,16 +461,26 @@ watch(activeTab, (tab) => {
 });
 
 function sendPlaceToChat(place) {
+  const loc = placeLocationText(place) || areaName(place.areaCode);
   router.push({
     path: "/chat",
     query: {
-      text: `${place.name} 포함해서 ${areaName(place.areaCode)} 근처 퇴근 충전 코스 짜줘`,
+      text: `${place.name} 포함해서 ${loc} 근처 퇴근 충전 코스 짜줘`,
+      placeId: place.placeId,
     },
   });
 }
 
+async function initExplore() {
+  if (s.user && !s.commute) {
+    await s.loadCommute().catch(() => null);
+  }
+  await resolveUserRegion();
+  await loadPlaces(searchQuery.value);
+}
+
 onMounted(() => {
-  loadPlaces();
+  initExplore();
   if (s.user) {
     loadPreviewEvents();
   }
@@ -379,8 +490,27 @@ watch(
   () => s.user?.userId,
   (uid) => {
     if (uid) {
+      initExplore();
       loadPreviewEvents();
       if (activeTab.value === "EVENTS") runEvents(loadEventSessions);
+    } else {
+      userRegion.value = null;
+      loadPlaces(searchQuery.value);
+    }
+  },
+);
+
+watch(
+  () => [
+    s.commute?.workStation?.latitude,
+    s.commute?.workStation?.longitude,
+    s.commute?.homeStation?.latitude,
+    s.commute?.homeStation?.longitude,
+  ],
+  async () => {
+    await resolveUserRegion();
+    if (!searchQuery.value.trim()) {
+      await loadPlaces("");
     }
   },
 );
@@ -439,7 +569,7 @@ watch(
           @click="corridorOnly = !corridorOnly"
         >
           <Compass :size="14" :stroke-width="2" />
-          <span>{{ corridorOnly ? "내 동선 주변만" : "서울 전체" }}</span>
+          <span>{{ corridorOnly ? "내 동선 주변만" : `${userProvinceLabel} 전체` }}</span>
         </button>
       </div>
     </header>
@@ -599,7 +729,7 @@ watch(
               <h3 :title="place.name">{{ place.name }}</h3>
               <p class="insp-card-loc">
                 <MapPin :size="12" :stroke-width="2" aria-hidden="true" />
-                <span>{{ areaName(place.areaCode) }}, 서울</span>
+                <span>{{ placeLocationText(place) }}</span>
               </p>
               <div class="insp-card-foot">
                 <button

@@ -60,6 +60,16 @@ class PlaceControllerTest {
                 .andExpect(jsonPath("$.traceId").value(not(emptyOrNullString())));
     }
 
+    @Test
+    void regionResolutionIsPublicAndReturnsAreaPrefix() throws Exception {
+        mvc.perform(get("/api/v1/places/region").param("lat", "36.355").param("lng", "127.298"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.areaCode").value("KR_30200"))
+                .andExpect(jsonPath("$.areaPrefix").value("KR_30"))
+                .andExpect(jsonPath("$.provinceName").value("대전광역시"))
+                .andExpect(jsonPath("$.districtName").value("유성구"));
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class FixtureConfiguration {
 
@@ -81,8 +91,14 @@ class PlaceControllerTest {
                 }
 
                 @Override
-                public List<PlaceSummaryResponse> searchPlaces(String category, String areaCode, String query, int limit) {
+                public List<PlaceSummaryResponse> searchPlaces(String category, String areaCode, String areaPrefix,
+                                                               String query, Double lat, Double lng, int limit) {
                     return List.of();
+                }
+
+                @Override
+                public RegionRow findNearestRegion(double lat, double lng) {
+                    return new RegionRow("KR_30200", "대전광역시", "유성구");
                 }
 
                 @Override
