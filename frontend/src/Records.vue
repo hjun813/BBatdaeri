@@ -230,9 +230,10 @@ async function load() {
     if (item.state === "DRAFT" && item.draftRegistered !== true) continue;
     dedup.set(item.requestId, item);
   }
-  const sorted = Array.from(dedup.values()).sort(
-    (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
-  );
+  const sorted = Array.from(dedup.values()).sort((a, b) => {
+    const priority = Number(b.state === "CONFIRMED") - Number(a.state === "CONFIRMED");
+    return priority || Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  });
   items.value = sorted;
   logs.value = calendar.items;
   enrichDetails(sorted);
