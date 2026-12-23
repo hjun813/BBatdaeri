@@ -290,11 +290,11 @@ onMounted(() =>
       await scroll();
     }
     if (initialText) {
-      const nextQuery = { ...route.query };
+      await executeSend(initialText, initialPlaceId || null);
+      const nextQuery = { ...route.query, plan: active.value };
       delete nextQuery.text;
       delete nextQuery.placeId;
-      router.replace({ path: "/chat", query: nextQuery });
-      await executeSend(initialText, initialPlaceId || null);
+      await router.replace({ path: "/chat", query: nextQuery });
     }
   }),
 );
