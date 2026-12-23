@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "htmlparser2": "^10.1.0",
     "leaflet": "^1.9.4",
     "lucide-vue-next": "^1.0.0",
     "pinia": "^3.0.0",

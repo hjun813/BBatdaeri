@@ -1,0 +1,25 @@
+{
+  "savedAt": "2026-12-23T06:28:20.799Z",
+  "films": [
+    {
+      "title": "어벤져스: 둠스데이",
+      "posterUrl": "https://img.megabox.co.kr/SharedImg/2026/12/23/Li8lVmq1aMawf8b3oxJDmq2itgAuTtpJ_420.jpg",
+      "url": "https://www.megabox.co.kr/movie-detail?rpstMovieNo=26078700"
+    },
+    {
+      "title": "듄: 파트 3",
+      "posterUrl": "https://img.megabox.co.kr/SharedImg/2026/11/17/wtxhk8Z8LkPJKuJeLPtnDiG7deXPr35v_420.jpg",
+      "url": "https://www.megabox.co.kr/movie-detail?rpstMovieNo=26074000"
+    },
+    {
+      "title": "실연당한 사람들을 위한 일곱 시 조찬모임",
+      "posterUrl": "https://img.megabox.co.kr/SharedImg/2026/09/17/Y76TShha8BK7b2lLReSYkL1IntFV9NMj_420.jpg",
+      "url": "https://www.megabox.co.kr/movie-detail?rpstMovieNo=26063900"
+    },
+    {
+      "title": "신병 더 무비: 군병원에 귀신이 산다",
+      "posterUrl": "https://img.megabox.co.kr/SharedImg/2026/12/14/b5nHIvpyplxlTvw25uOnGURt8pkkl00R_420.png",
+      "url": "https://www.megabox.co.kr/movie-detail?rpstMovieNo=26074200"
+    }
+  ]
+}

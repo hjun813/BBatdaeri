@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useApp } from "./store";
 import BookingLinks from "./BookingLinks.vue";
 import EventListCard from "./EventListCard.vue";
+import { loadMovieGuide } from "./movieGuide";
 
 const props = defineProps({ date: String });
 defineEmits(["select"]);
@@ -30,11 +31,7 @@ watch(shows, async (screenings, _, onCleanup) => {
 });
 
 onMounted(async () => {
-  try {
-    guide.value = await app.api("/movie-guide");
-  } catch {
-    guide.value = { films: [], screenings: [] };
-  }
+  guide.value = await loadMovieGuide(app.api);
 });
 </script>
 
@@ -67,6 +64,9 @@ onMounted(async () => {
         <h2>메가박스 박스오피스</h2>
         <a class="text-btn" href="https://www.megabox.co.kr/booking" target="_blank" rel="noopener">전체 예매 ↗</a>
       </div>
+      <p v-if="guide.savedAt">
+        실시간 순위를 불러오지 못해 {{ new Date(guide.savedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" }) }} 기준 순위를 표시합니다.
+      </p>
       <p v-if="!guide.films.length">영화 순위를 불러오지 못했어요.</p>
       <template v-else-if="date">
         <EventListCard
