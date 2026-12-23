@@ -62,6 +62,8 @@ const initialRequestId =
   typeof route.query.plan === "string" ? route.query.plan : null;
 const initialText =
   typeof route.query.text === "string" ? route.query.text.trim() : "";
+const initialPlaceId =
+  typeof route.query.placeId === "string" ? route.query.placeId.trim() : "";
 const baseVersion =
   typeof route.query.version === "string" ? route.query.version : null;
 let basePlanId = baseVersion;
@@ -290,8 +292,9 @@ onMounted(() =>
     if (initialText) {
       const nextQuery = { ...route.query };
       delete nextQuery.text;
+      delete nextQuery.placeId;
       router.replace({ path: "/chat", query: nextQuery });
-      await executeSend(initialText);
+      await executeSend(initialText, initialPlaceId || null);
     }
   }),
 );
@@ -414,7 +417,7 @@ function sendPrompt(promptText) {
   send();
 }
 
-async function executeSend(trimmed) {
+async function executeSend(trimmed, includePlaceId = null) {
   const mode = activeContextType.value;
   messages.value = [
     ...messages.value,
@@ -429,7 +432,10 @@ async function executeSend(trimmed) {
     });
     active.value = created.requestId;
   }
-  const body = { text: trimmed };
+  const body = {
+    text: trimmed,
+    ...(includePlaceId ? { includePlaceId } : {}),
+  };
   if (mode === "AFTER_WORK") {
     if (!basePlanId) throw Error("수정할 코스 버전을 먼저 선택해 주세요.");
     Object.assign(

@@ -152,7 +152,7 @@ export function resolveTrip(commute, source) {
   });
 }
 
-export function afterWorkInput(route, options, battery, transport) {
+export function afterWorkInput(route, options, battery, transport, excludePlaceIds = null) {
   const isTwoHourMulti = options.extraBudgetMinutes === 120;
   let preferredCategories;
   if (isTwoHourMulti) {
@@ -170,6 +170,9 @@ export function afterWorkInput(route, options, battery, transport) {
             ? ["RESTAURANT", "MOVIE"]
             : [options.category];
   }
+  const excluded = Array.isArray(excludePlaceIds)
+    ? excludePlaceIds.filter(Boolean)
+    : [];
   return {
     contextType: "AFTER_WORK",
     fatigueLevel: fatigueForBattery(battery),
@@ -182,6 +185,7 @@ export function afterWorkInput(route, options, battery, transport) {
         : { extraBudgetMinutes: options.extraBudgetMinutes }),
     visitAt: options.time ? options.time + ":00+09:00" : null,
     preferredCategories,
+    ...(excluded.length ? { excludePlaceIds: excluded } : {}),
   };
 }
 

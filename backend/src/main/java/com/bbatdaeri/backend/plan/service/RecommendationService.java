@@ -46,28 +46,45 @@ public class RecommendationService {
     }
 
     List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base) {
-        return recommendReplacement(conditions, origin, returnTo, base, Set.of());
+        return recommend(conditions, origin, returnTo, base, null);
+    }
+
+    List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
+                         String requiredPlaceId) {
+        return recommend(conditions, origin, returnTo, base, 8, false, Set.of(), Set.of(), requiredPlaceId);
     }
 
     List<Plan> recommendReplacement(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
                                     Set<String> shownPlaces) {
-        return recommend(conditions, origin, returnTo, base, 8, false, Set.of(), shownPlaces);
+        return recommend(conditions, origin, returnTo, base, 8, false, Set.of(), shownPlaces, null);
     }
 
     List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo, int count) {
-        return recommendAfterWorkOptions(conditions, origin, returnTo, count, Set.of());
+        return recommendAfterWorkOptions(conditions, origin, returnTo, count, Set.of(), Set.of());
     }
 
     List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo,
                                          int count, Set<String> recentPlaceIds) {
-        return recommend(conditions, origin, returnTo, null, count, count > 1, recentPlaceIds, Set.of());
+        return recommendAfterWorkOptions(conditions, origin, returnTo, count, recentPlaceIds, Set.of());
+    }
+
+    List<Plan> recommendAfterWorkOptions(Conditions conditions, Coordinate origin, Coordinate returnTo,
+                                         int count, Set<String> recentPlaceIds, Set<String> shownPlaces) {
+        return recommend(conditions, origin, returnTo, null, count, count > 1, recentPlaceIds,
+                shownPlaces == null ? Set.of() : shownPlaces, null);
     }
 
     private List<Plan> recommend(Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
-                                 int limit, boolean diversify, Set<String> recentPlaceIds, Set<String> shownPlaces) {
+                                 int limit, boolean diversify, Set<String> recentPlaceIds, Set<String> shownPlaces,
+                                 String requiredPlaceId) {
         if (conditions.extraBudgetMinutes() != null) {
             return recommendShortBreak(conditions, origin, returnTo, base, limit, shownPlaces);
         }
+        Candidate requiredCandidate = (requiredPlaceId == null || requiredPlaceId.isBlank())
+                ? null : plans.candidate(requiredPlaceId);
+        Visit requiredVisit = requiredCandidate == null ? null : Visit.regular(requiredCandidate);
+        Double queryLat = origin != null ? origin.latitude() : requiredCandidate == null ? null : requiredCandidate.latitude();
+        Double queryLon = origin != null ? origin.longitude() : requiredCandidate == null ? null : requiredCandidate.longitude();
         int defaultStops = preferredStops(conditions.fatigueLevel());
         if (conditions.categories() != null && conditions.categories().size() >= 2) {
             defaultStops = Math.max(defaultStops, conditions.categories().size());
@@ -85,7 +102,7 @@ public class RecommendationService {
             Map<String, Candidate> balanced = new LinkedHashMap<>();
             for (String cat : conditions.categories()) {
                 for (Candidate c : plans.candidates(conditions.areaCode(),
-                        origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
+                        queryLat, queryLon,
                         List.of(cat), conditions.avoidCategory(), shownPlaces)) {
                     balanced.putIfAbsent(c.placeId(), c);
                 }
@@ -93,8 +110,20 @@ public class RecommendationService {
             candidates = new ArrayList<>(balanced.values());
         } else {
             candidates = plans.candidates(conditions.areaCode(),
-                    origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
+                    queryLat, queryLon,
                     conditions.categories(), conditions.avoidCategory(), shownPlaces);
+        }
+        if (requiredVisit != null && candidates.size() < 8
+                && conditions.categories() != null && !conditions.categories().isEmpty()) {
+            var knownIds = candidates.stream().map(Candidate::placeId).collect(Collectors.toSet());
+            List<Candidate> expanded = new ArrayList<>(candidates);
+            for (Candidate c : plans.candidates(conditions.areaCode(), queryLat, queryLon,
+                    List.of(), conditions.avoidCategory(), shownPlaces)) {
+                if (knownIds.add(c.placeId())) {
+                    expanded.add(c);
+                }
+            }
+            candidates = expanded;
         }
         double radius = conditions.fatigueLevel() == Fatigue.HIGH ? 2.5 : 8;
         List<Visit> available = new ArrayList<>(candidates.stream().map(Visit::regular).toList());
@@ -122,18 +151,26 @@ public class RecommendationService {
                 if (requested || allowedInMix) {
                     events.available(EventData.utc(conditions.visitAt()), EventData.utc(until), conditions.areaCode(), kind,
                                     origin == null ? null : origin.latitude(), origin == null ? null : origin.longitude(),
-                                    latitudeRadius, longitudeRadius, 24)
+                                    latitudeRadius, longitudeRadius, 48)
                             .stream().map(Visit::screening).forEach(available::add);
                 }
             }
         }
-        List<Visit> nearby = available.stream()
+        List<Visit> nearby = new ArrayList<>(available.stream()
                 .filter(visit -> !shownPlaces.contains(visit.place().placeId()))
-                .filter(visit -> origin == null || distance(origin, coordinate(visit.place())) <= radius).toList();
+                .filter(visit -> origin == null || distance(origin, coordinate(visit.place())) <= radius).toList());
+        if (requiredVisit != null && nearby.stream().noneMatch(v -> v.key().equals(requiredVisit.key()))) {
+            nearby.add(0, requiredVisit);
+        }
         Map<String, List<PlaceHours>> hours = new HashMap<>();
         List<Plan> options = new ArrayList<>();
         if (base != null && conditions.replaceStep() != null) {
             targetedRevisions(conditions, origin, returnTo, base, nearby, hours, options);
+        } else if (requiredVisit != null) {
+            buildRequiredPlaceRoutes(options, nearby, requiredVisit, stops, conditions, origin, returnTo, base, hours, false);
+            if (options.isEmpty()) {
+                buildRequiredPlaceRoutes(options, nearby, requiredVisit, stops, conditions, origin, returnTo, base, hours, true);
+            }
         } else {
             for (Visit first : nearby) {
                 add(options, List.of(first), conditions, origin, returnTo, base, hours);
@@ -460,14 +497,60 @@ public class RecommendationService {
         return step.eventSession() == null ? step.placeId() : step.eventSession().sessionId();
     }
 
+    private void buildRequiredPlaceRoutes(List<Plan> options, List<Visit> nearby, Visit requiredVisit, int targetStops,
+                                          Conditions conditions, Coordinate origin, Coordinate returnTo, Plan base,
+                                          Map<String, List<PlaceHours>> hours, boolean relaxed) {
+        String requiredId = requiredVisit.place().placeId();
+        add(options, List.of(requiredVisit), conditions, origin, returnTo, base, hours, requiredId, relaxed);
+        if (targetStops >= 2) {
+            for (Visit other : nearby) {
+                if (other.key().equals(requiredVisit.key())) {
+                    continue;
+                }
+                add(options, List.of(requiredVisit, other), conditions, origin, returnTo, base, hours, requiredId, relaxed);
+                add(options, List.of(other, requiredVisit), conditions, origin, returnTo, base, hours, requiredId, relaxed);
+            }
+        }
+        if (targetStops >= 3 && origin == null) {
+            List<Visit> route = new ArrayList<>();
+            Set<String> used = new HashSet<>();
+            Visit current = requiredVisit;
+            route.add(current);
+            used.add(current.key());
+            while (route.size() < targetStops) {
+                Visit prev = current;
+                Visit next = nearby.stream()
+                        .filter(v -> !used.contains(v.key()))
+                        .min(Comparator
+                                .comparingInt((Visit v) -> v.place().category().equals(prev.place().category()) ? 1 : 0)
+                                .thenComparingDouble(v -> distance(coordinate(prev.place()), coordinate(v.place()))))
+                        .orElse(null);
+                if (next == null) break;
+                route.add(next);
+                used.add(next.key());
+                current = next;
+                if (route.size() >= 3) {
+                    add(options, List.copyOf(route), conditions, null, null, base, hours, requiredId, relaxed);
+                }
+            }
+        }
+    }
+
     private void add(List<Plan> options, List<Visit> route, Conditions conditions, Coordinate origin,
                      Coordinate returnTo, Plan base, Map<String, List<PlaceHours>> hours) {
-        if (conditions.replaceStep() == null && conditions.categories() != null
+        add(options, route, conditions, origin, returnTo, base, hours, null, false);
+    }
+
+    private void add(List<Plan> options, List<Visit> route, Conditions conditions, Coordinate origin,
+                     Coordinate returnTo, Plan base, Map<String, List<PlaceHours>> hours,
+                     String requiredPlaceId, boolean relaxedForRequired) {
+        if (!relaxedForRequired && conditions.replaceStep() == null && conditions.categories() != null
                 && !conditions.categories().stream().allMatch(category -> route.stream().anyMatch(place -> matches(place, category)))) {
             return;
         }
         if (conditions.avoidCategory() != null
-                && route.stream().anyMatch(place -> matches(place, conditions.avoidCategory().name()))) {
+                && route.stream().anyMatch(place -> !Objects.equals(place.place().placeId(), requiredPlaceId)
+                        && matches(place, conditions.avoidCategory().name()))) {
             return;
         }
         if (conditions.maxStops() != null && route.size() > conditions.maxStops()) {
@@ -484,6 +567,7 @@ public class RecommendationService {
         List<Step> steps = new ArrayList<>();
         for (Visit visit : route) {
             Candidate place = visit.place();
+            boolean isRequired = Objects.equals(place.placeId(), requiredPlaceId);
             Coordinate point = coordinate(place);
             int travel = estimate(previous, point, conditions.transport());
             clock = clock.plusMinutes(travel);
@@ -493,10 +577,13 @@ public class RecommendationService {
             if (session == null) {
                 leaving = clock.plusMinutes(place.stayMinutes());
                 Availability availability = availability(hours.computeIfAbsent(place.placeId(), places::findHours), clock, leaving);
-                if (availability == Availability.CLOSED) {
+                if (availability == Availability.CLOSED && !(relaxedForRequired && isRequired)) {
                     return;
                 }
                 reason = buildRecommendationReason(place, travel, steps.isEmpty(), conditions.fatigueLevel());
+                if (isRequired && availability == Availability.CLOSED) {
+                    reason += " 방문 전 운영시간을 확인해 주세요.";
+                }
             } else {
                 var startsAt = EventData.local(session.startsAt());
                 if (clock.isAfter(startsAt)) {

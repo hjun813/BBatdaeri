@@ -2,6 +2,7 @@ package com.bbatdaeri.backend.place.controller;
 
 import com.bbatdaeri.backend.error.ApiError;
 import com.bbatdaeri.backend.place.dto.PlaceDetailResponse;
+import com.bbatdaeri.backend.place.dto.PlaceRegionResponse;
 import com.bbatdaeri.backend.place.dto.PlaceSummaryResponse;
 import com.bbatdaeri.backend.place.service.PlaceService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -40,9 +42,24 @@ public class PlaceController {
     public List<PlaceSummaryResponse> list(
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String areaCode,
+            @RequestParam(required = false) String areaPrefix,
             @RequestParam(required = false) String query,
+            @RequestParam(required = false) Double lat,
+            @RequestParam(required = false) Double lng,
             @RequestParam(defaultValue = "60") int limit) {
-        return placeService.search(category, areaCode, query, limit);
+        return placeService.search(category, areaCode, areaPrefix, query, lat, lng, limit);
+    }
+
+    @GetMapping("/region")
+    @Operation(
+            summary = "좌표 기반 지역 코드 조회",
+            description = "사용자가 설정한 직장·집 좌표를 기준으로 가장 가까운 행정구역 지역 코드를 반환합니다."
+    )
+    public ResponseEntity<PlaceRegionResponse> resolveRegion(
+            @RequestParam double lat,
+            @RequestParam double lng) {
+        PlaceRegionResponse region = placeService.resolveRegion(lat, lng);
+        return region == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(region);
     }
 
     @GetMapping("/{placeId}")

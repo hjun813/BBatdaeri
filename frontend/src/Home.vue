@@ -56,6 +56,8 @@ const resultHome = ref(null);
 const recommending = ref(false);
 const recommendationResults = ref(null);
 const mobileView = ref("list"); // 'list' | 'map'
+const shownPlaceIds = ref([]);
+const lastConditionKey = ref("");
 
 // Smooth battery percentage count-up/down
 const displayBattery = ref(s.battery);
@@ -229,7 +231,17 @@ watch(
   },
 );
 
-function create() {
+function collectPlaceIds(recommendation) {
+  const ids = new Set();
+  for (const plan of recommendation?.options ?? []) {
+    for (const step of plan?.steps ?? []) {
+      if (step?.placeId) ids.add(step.placeId);
+    }
+  }
+  return Array.from(ids);
+}
+
+function create({ excludeShown = false } = {}) {
   run(async () => {
     if (!s.user) return router.push({ path: "/login", query: { next: "/" } });
     recommending.value = true;
@@ -255,15 +267,41 @@ function create() {
       }
       const trip = { origin, returnTo };
       const chosenBattery = s.battery;
+      const conditionKey = JSON.stringify({
+        departureSource,
+        chosenOptions,
+        chosenTransport,
+        chosenBattery,
+      });
+      if (!excludeShown || conditionKey !== lastConditionKey.value) {
+        shownPlaceIds.value = [];
+      }
+      lastConditionKey.value = conditionKey;
+      const excluded = excludeShown ? [...shownPlaceIds.value] : [];
       const minCraftDelay = new Promise((resolve) => setTimeout(resolve, 1100));
-      const [recommendation] = await Promise.all([
+      let [recommendation] = await Promise.all([
         s.api(
           "/plan-requests?optionCount=3",
           "POST",
-          afterWorkInput(trip, chosenOptions, chosenBattery, chosenTransport),
+          afterWorkInput(trip, chosenOptions, chosenBattery, chosenTransport, excluded),
         ),
         minCraftDelay,
       ]);
+      if (excludeShown && excluded.length > 0 && !(recommendation?.options?.length)) {
+        shownPlaceIds.value = [];
+        recommendation = await s.api(
+          "/plan-requests?optionCount=3",
+          "POST",
+          afterWorkInput(trip, chosenOptions, chosenBattery, chosenTransport, []),
+        );
+        if (recommendation?.options?.length) {
+          s.notify("주변 후보를 모두 살펴봤어요! 처음 후보부터 다시 보여드릴게요.");
+        }
+      }
+      const returnedIds = collectPlaceIds(recommendation);
+      if (returnedIds.length) {
+        shownPlaceIds.value = Array.from(new Set([...shownPlaceIds.value, ...returnedIds]));
+      }
       s.rememberTrip(recommendation.requestId, trip);
       resultSource.value = departureSource;
       resultOrigin.value = { ...origin, accuracy, stationName };
@@ -541,7 +579,7 @@ function retryWithMoreTime() {
               type="button"
               class="bb-refresh-btn"
               :disabled="busy"
-              @click="create()"
+              @click="create({ excludeShown: true })"
             >
               <RefreshCw :size="13" :stroke-width="2" :class="{ spin: busy }" />
               <span>다시 추천</span>
