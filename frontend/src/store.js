@@ -56,6 +56,11 @@ export function shortStation(name) {
   if (!name) return "";
   return name.length > 2 && name.endsWith("역") ? name.slice(0, -1) : name;
 }
+export function stationDisplayName(name) {
+  const base = shortStation(name?.trim());
+  if (!base || /역(?:\s|$)|호선$/.test(base)) return base;
+  return base + "역";
+}
 export function formatDuration(totalMinutes) {
   if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return "0분";
   const hours = Math.floor(totalMinutes / 60);

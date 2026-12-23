@@ -3,7 +3,7 @@ import { loadKakaoSdk } from "./kakaoMaps";
 import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { clock, formatDuration, shortStation } from "./store";
+import { clock, formatDuration, stationDisplayName } from "./store";
 import { Crosshair, Plus, Minus } from "lucide-vue-next";
 
 const props = defineProps({
@@ -206,12 +206,6 @@ function shortLine(lineName) {
   return lineName.replace(/^수도권\s*/, "").replace(/^서울\s*/, "");
 }
 
-function stationTitle(station) {
-  if (!station?.name) return "";
-  const base = shortStation(station.name);
-  return base.endsWith("역") ? base : base + "역";
-}
-
 function stepThumb(step) {
   const matched = props.places.find((p) => p.placeId === step.placeId);
   if (matched?.imageUrl) return matched.imageUrl;
@@ -246,7 +240,7 @@ function escapeHtml(str) {
 }
 
 function anchorCardHtml(role, station) {
-  const name = escapeHtml(stationTitle(station));
+  const name = escapeHtml(stationDisplayName(station?.name));
   const line = escapeHtml(shortLine(station?.lineName));
   return `<div class="mt-anchor-card ${role === "출발" ? "is-start" : "is-end"}">
     <span class="mt-anchor-dot"></span>
