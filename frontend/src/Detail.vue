@@ -126,7 +126,7 @@ function curationReason(step) {
 }
 const afterWork = computed(() => detail.value?.contextType === "AFTER_WORK");
 const canRevise = computed(
-  () => afterWork.value && detail.value.state !== "COMPLETED" && selected.value,
+  () => !!selected.value && detail.value?.state !== "COMPLETED",
 );
 const shown = computed(() =>
   (selected.value?.steps ?? []).filter((step) => {
@@ -569,7 +569,7 @@ onMounted(() =>
               <div class="step-footer-left">
                 <button
                   type="button"
-                  v-if="canRevise"
+                  v-if="afterWork && canRevise"
                   class="step-pill-btn"
                   @click="swap(step.stepNo)"
                   :disabled="busy"
