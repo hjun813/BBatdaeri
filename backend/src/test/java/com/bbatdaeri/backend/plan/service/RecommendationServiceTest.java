@@ -50,19 +50,23 @@ class RecommendationServiceTest {
     @Test
     void exploreSelectedPlaceIsAlwaysIncludedInRecommendedCourse() {
         Candidate chosen = new Candidate("explore-pick", "직접 고른 맛집", "FOOD", 36.3550, 127.2980, 60, "TOUR", "RESTAURANT", null);
+        Candidate nearbyRestaurant = new Candidate("nearby-restaurant", "근처 식당", "FOOD", 36.3551, 127.2981, 45, "TOUR", "RESTAURANT", null);
         Candidate nearbyCafe = new Candidate("nearby-cafe", "근처 카페", "FOOD", 36.3560, 127.2990, 45, "TOUR", "CAFE", null);
         RecommendationService service = new RecommendationService(
-                planMapper(List.of(nearbyCafe, chosen)), placeMapper(), null, eventMapper());
+                planMapper(List.of(nearbyRestaurant, nearbyCafe, chosen)), placeMapper(), null, eventMapper());
 
         Conditions conditions = new Conditions(
                 null, "KR_30200", OffsetDateTime.parse("2027-01-09T14:00:00+09:00"),
                 Transport.WALK, 240, null, List.of(), null, 2, null, null);
 
         List<Plan> plans = service.recommend(conditions, null, null, null, "explore-pick");
-        assertFalse(plans.isEmpty());
+        assertEquals(2, plans.getFirst().steps().size());
+        assertTrue(plans.getFirst().steps().stream().anyMatch(s -> "nearby-cafe".equals(s.placeId())));
         for (Plan plan : plans) {
             assertTrue(plan.steps().stream().anyMatch(s -> "explore-pick".equals(s.placeId())),
                     "Every returned plan must include the Explore-selected place");
+            assertFalse(plan.steps().stream().anyMatch(s -> "nearby-restaurant".equals(s.placeId())),
+                    "A second restaurant cannot directly precede or follow the selected restaurant");
         }
     }
 

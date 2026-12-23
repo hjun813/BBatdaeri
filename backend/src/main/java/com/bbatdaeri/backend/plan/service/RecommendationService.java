@@ -304,6 +304,7 @@ public class RecommendationService {
                 // Prefer a missing requested category first, otherwise alternate category from previous stop
                 Visit next = nearby.stream()
                         .filter(v -> !used.contains(v.key()))
+                        .filter(v -> !(isMeal(prev) && isMeal(v)))
                         .min(Comparator
                                 .comparingInt((Visit v) -> !missingCats.isEmpty() && missingCats.stream().anyMatch(mc -> matches(v, mc)) ? 0 : 1)
                                 .thenComparingInt(v -> v.place().category().equals(prev.place().category()) ? 1 : 0)
@@ -325,7 +326,8 @@ public class RecommendationService {
             return false;
         }
         Candidate meal = visit.place();
-        return Category.FOOD.name().equals(meal.category()) && !Category.CAFE.name().equals(meal.foodType());
+        return !matches(visit, Category.CAFE.name())
+                && (Category.FOOD.name().equals(meal.category()) || matches(visit, Category.RESTAURANT.name()));
     }
 
     private boolean isDinnerThenSight(Visit first, Visit second) {
@@ -521,6 +523,7 @@ public class RecommendationService {
                 Visit prev = current;
                 Visit next = nearby.stream()
                         .filter(v -> !used.contains(v.key()))
+                        .filter(v -> !(isMeal(prev) && isMeal(v)))
                         .min(Comparator
                                 .comparingInt((Visit v) -> v.place().category().equals(prev.place().category()) ? 1 : 0)
                                 .thenComparingDouble(v -> distance(coordinate(prev.place()), coordinate(v.place()))))
@@ -544,6 +547,11 @@ public class RecommendationService {
     private void add(List<Plan> options, List<Visit> route, Conditions conditions, Coordinate origin,
                      Coordinate returnTo, Plan base, Map<String, List<PlaceHours>> hours,
                      String requiredPlaceId, boolean relaxedForRequired) {
+        for (int index = 1; index < route.size(); index++) {
+            if (isMeal(route.get(index - 1)) && isMeal(route.get(index))) {
+                return;
+            }
+        }
         if (!relaxedForRequired && conditions.replaceStep() == null && conditions.categories() != null
                 && !conditions.categories().stream().allMatch(category -> route.stream().anyMatch(place -> matches(place, category)))) {
             return;
@@ -581,8 +589,8 @@ public class RecommendationService {
                     return;
                 }
                 reason = buildRecommendationReason(place, travel, steps.isEmpty(), conditions.fatigueLevel());
-                if (isRequired && availability == Availability.CLOSED) {
-                    reason += " 방문 전 운영시간을 확인해 주세요.";
+                if (availability != Availability.OPEN) {
+                    reason += " 방문 전 운영시간 확인이 필요해요.";
                 }
             } else {
                 var startsAt = EventData.local(session.startsAt());

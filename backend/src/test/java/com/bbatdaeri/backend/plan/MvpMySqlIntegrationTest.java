@@ -16,6 +16,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.time.OffsetDateTime;
 import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +67,15 @@ class MvpMySqlIntegrationTest {
         assertTrue(first.path("totalMinutes").asInt() > 80);
         assertEquals(originalId, read(send(post(PLANS), session, input, "short-budget", 201)).at("/plan/planId").asText());
 
+        String refresh = input.stripTrailing().replaceFirst("}$", "")
+                + ",\"excludePlaceIds\":[\"" + first.at("/steps/0/placeId").asText() + "\"]}";
+        JsonNode refreshed = read(send(post(PLANS).param("optionCount", "3"), session, refresh, "short-budget-refresh", 201));
+        assertEquals(3, refreshed.path("options").size());
+        for (JsonNode option : refreshed.path("options")) {
+            assertShortBreak(option, 30, 10);
+            assertNotEquals(first.at("/steps/0/placeId"), option.at("/steps/0/placeId"));
+        }
+
         JsonNode edited = read(send(patch(path), session, "{\"fatigueLevel\":\"MEDIUM\"," + route + "}", "keep-budget", 200));
         assertEquals(30, edited.at("/conditions/extraBudgetMinutes").asInt());
         assertShortBreak(edited.path("plan"), 30, 10);
@@ -91,6 +101,39 @@ class MvpMySqlIntegrationTest {
         JsonNode empty = read(send(patch(path), session, "{\"preferredCategories\":[\"RESTAURANT\"]," + route + "}", "empty-budget", 200));
         assertEquals("NO_MATCH", empty.path("outcome").asText());
         assertEquals(swapped.at("/plan/planId"), read(send(get(path), session, "", null, 200)).at("/latestPlan/planId"));
+    }
+
+    @Test
+    void exploreChatIncludesSelectedRestaurantWithoutAddingAnAdjacentRestaurant() throws Exception {
+        Session session = signupAndLogin();
+        String selected = UUID.randomUUID().toString();
+        String otherRestaurant = UUID.randomUUID().toString();
+        String cafe = UUID.randomUUID().toString();
+        database.update("""
+                INSERT INTO places (place_id, source_type, external_id, name, category, area_code, latitude, longitude,
+                                    expected_stay_min, food_type)
+                VALUES (?, 'TEST', ?, '선택한 식당', 'FOOD', 'KR_30200', 36.3550, 127.2980, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '가까운 식당', 'FOOD', 'KR_30200', 36.3551, 127.2981, 45, 'RESTAURANT'),
+                       (?, 'TEST', ?, '가까운 카페', 'FOOD', 'KR_30200', 36.3560, 127.2990, 45, 'CAFE')
+                """, selected, selected, otherRestaurant, otherRestaurant, cafe, cafe);
+        mvc.perform(get("/api/v1/places/region").param("lat", "36.3550").param("lng", "127.2980"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.areaPrefix").value("KR_30"));
+        mvc.perform(get("/api/v1/places").param("areaPrefix", "KR_30").param("category", "FOOD"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.placeId == '%s')]".formatted(selected)).isNotEmpty());
+        JsonNode started = read(send(post(PLANS), session, "{\"contextType\":\"WEEKEND\"}", "explore-chat", 201));
+        String path = PLANS + "/" + started.path("requestId").asText();
+        String message = """
+                {"text":"2027-01-09 오후 2시에 선택한 식당 포함해서 2곳 코스 짜줘", "includePlaceId":"%s"}
+                """.formatted(selected);
+        JsonNode reply = read(send(post(path + "/messages"), session, message, "explore-selected", 200));
+        assertEquals("PLAN_READY", reply.path("outcome").asText());
+        JsonNode steps = reply.at("/plan/steps");
+        assertEquals(2, steps.size());
+        assertEquals(Set.of(selected, cafe), Set.of(steps.get(0).path("placeId").asText(), steps.get(1).path("placeId").asText()));
+        JsonNode stored = read(send(get(path), session, "", null, 200));
+        assertEquals("KR_30200", stored.at("/conditions/areaCode").asText());
+        assertEquals(reply.at("/plan/planId"), stored.at("/latestPlan/planId"));
     }
 
     private void assertShortBreak(JsonNode plan, int budget, int maxDetour) {
@@ -314,16 +357,19 @@ class MvpMySqlIntegrationTest {
     }
 
     @Test
-    void weekendCollectsConditionsAndRefreshRotatesCookie() throws Exception {
+    void weekendDefaultsTheVisitTimeAndRefreshRotatesCookie() throws Exception {
         Session session = signupAndLogin();
         JsonNode start = read(send(post(PLANS), session, "{\"contextType\":\"WEEKEND\"}", "weekend", 201));
         String path = PLANS + "/" + start.path("requestId").asText();
         assertEquals("AWAITING_MESSAGE", start.path("outcome").asText());
-        var ask = read(send(post(path + "/messages"), session, "{\"text\":\"성수에서 전시랑 카페\"}", "ask", 200));
-        assertEquals("visitAt", ask.at("/missingFields/0").asText());
-        var result = read(send(post(path + "/messages"), session, "{\"text\":\"2027-01-09 오후 2시\"}", "answer", 200));
+        var result = read(send(post(path + "/messages"), session, "{\"text\":\"성수에서 전시랑 카페\"}", "ask", 200));
         assertEquals("PLAN_READY", result.path("outcome").asText());
+        assertTrue(result.path("missingFields").isEmpty());
         assertEquals(2, result.at("/plan/steps").size());
+        var stored = read(send(get(path), session, "", null, 200));
+        var visitAt = OffsetDateTime.parse(stored.at("/conditions/visitAt").asText());
+        assertEquals(java.time.DayOfWeek.SATURDAY, visitAt.getDayOfWeek());
+        assertEquals(14, visitAt.getHour());
         send(put(path + "/confirmation"), session, "{\"planId\":\"" + result.at("/plan/planId").asText() + "\"}", null, 409);
 
         var refreshed = mvc.perform(post(AUTH + "/refresh").cookie(session.cookie())).andExpect(status().isOk()).andReturn();

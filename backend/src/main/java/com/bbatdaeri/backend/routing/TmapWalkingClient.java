@@ -34,7 +34,7 @@ public class TmapWalkingClient {
     private final RestClient http;
     private final OdsayTransitClient odsay;
     private final ConcurrentHashMap<String, CachedRoute> routeCache = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, CachedLeg> legCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<WalkingLegKey, CachedLeg> legCache = new ConcurrentHashMap<>();
 
     public TmapWalkingClient(String walkingUrl, String appKey) {
         this(walkingUrl, appKey, new OdsayTransitClient(""));
@@ -63,7 +63,7 @@ public class TmapWalkingClient {
         if (from.equals(to)) {
             return new Leg(0, 0);
         }
-        String cacheKey = coordKey("LEG", List.of(from, to));
+        var cacheKey = new WalkingLegKey(from, to);
         CachedLeg cached = legCache.get(cacheKey);
         long now = System.currentTimeMillis();
         if (cached != null && now < cached.expiresAtMs()) {
@@ -276,6 +276,7 @@ public class TmapWalkingClient {
     }
 
     private record CachedRoute(RoutePath value, long expiresAtMs) {}
+    private record WalkingLegKey(Coordinate from, Coordinate to) {}
     private record CachedLeg(Leg value, long expiresAtMs) {}
 
     public record Leg(int seconds, int meters) {}
